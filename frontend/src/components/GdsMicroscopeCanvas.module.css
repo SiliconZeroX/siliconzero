@@ -1,0 +1,223 @@
+.panel {
+  --scope-accent: #76efdc;
+  --scope-border: #33596c;
+  --scope-hud: #112232;
+  --gds-bg: #040811;
+  --gds-substrate: #0c2836;
+  --gds-border: #3d9da9;
+  --gds-teal: #76efdc;
+  --gds-gold: #ffc37a;
+  --gds-violet: #bfb0ff;
+  --gds-label: #c1e9e9;
+  --gds-laser: #7ef7e2;
+  min-width: 0;
+  padding: clamp(9px, 1.4vw, 15px);
+  border: 1px solid var(--line, #304155);
+  border-radius: 11px;
+  background: radial-gradient(ellipse at 9% 0%, #183645a1 0, transparent 62%), #0c1522;
+}
+
+.panel[data-gds-mode="infrared"] {
+  --scope-accent: #ff8f6d;
+  --scope-border: #754b52;
+  --scope-hud: #251c2b;
+  --gds-bg: #150d1a;
+  --gds-substrate: #331b2d;
+  --gds-border: #b56262;
+  --gds-teal: #ff8c69;
+  --gds-gold: #ffd074;
+  --gds-violet: #eb87d8;
+  --gds-label: #ffd9c5;
+  --gds-laser: #ff746b;
+  background: radial-gradient(ellipse at 9% 0%, #4827359e 0, transparent 62%), #151323;
+}
+
+.header, .tools, .topHud, .readout, .titleRow, .layerControls, .modes { display: flex; align-items: center; }
+.header, .tools, .topHud, .readout { flex-wrap: wrap; justify-content: space-between; }
+.header { gap: 9px 12px; margin-block-end: 10px; }
+.titleRow { gap: 8px; min-width: 0; }
+.titleRow h2 { font-size: 15px; line-height: 1.32; letter-spacing: -.012em; font-weight: 680; }
+.titleRow p, .tools > p { color: #aebfd1; font-size: 11px; line-height: 1.42; }
+.titleRow p { margin-block-start: 2px; }
+
+.emblem {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--scope-border);
+  border-radius: 7px;
+  color: var(--scope-accent);
+  background: var(--scope-hud);
+}
+
+.modes, .layerControls { flex-wrap: wrap; gap: 4px; min-width: 0; }
+.modes { padding: 3px; background: #080f1b; border: 1px solid var(--scope-border); border-radius: 8px; }
+.modes button, .layerControls button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: #aebfd1;
+  font-size: 11px;
+  font-weight: 590;
+  line-height: 1.2;
+  text-align: center;
+}
+.modes button[aria-pressed="true"], .layerControls button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--scope-accent) 53%, #142434);
+  color: #ecf7fc;
+  background: color-mix(in srgb, var(--scope-accent) 18%, #101827);
+}
+.modes button:hover, .layerControls button:hover { border-color: var(--scope-accent); color: #f1f7ff; }
+
+.viewer { min-width: 0; overflow: hidden; border: 1px solid var(--scope-border); border-radius: 9px; background: var(--gds-bg); }
+.topHud, .readout {
+  min-height: 31px;
+  padding: 6px 9px;
+  gap: 5px 10px;
+  background: var(--scope-hud);
+  color: #b3c6d9;
+  font: 550 10px/1.35 var(--mono);
+}
+.topHud { border-block-end: 1px solid var(--scope-border); }
+.readout { border-block-start: 1px solid var(--scope-border); }
+.modeStatus { display: inline-flex; align-items: center; gap: 6px; color: var(--scope-accent); white-space: nowrap; }
+.modeStatus i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 9px color-mix(in srgb, currentColor 60%, transparent);
+}
+.proof { min-width: 0; overflow-wrap: anywhere; }
+.proof[data-gds-proof="verified"] { color: #9ce7bd; }
+.risk { color: var(--scope-accent); }
+.coordinate { color: #e8f6ff; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.zone { color: var(--scope-accent); }
+.layerCount { color: #aebfd1; white-space: nowrap; }
+
+.board {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  outline-offset: -2px;
+  background: var(--gds-bg);
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+.board:focus-visible { outline: 2px solid var(--scope-accent); }
+.board > :global(.gds-die-artwork) { display: block; width: 100%; height: 100%; }
+.board :global(.gds-die-metal) { opacity: 1; transition: opacity 250ms ease; }
+.board :global(.gds-die-metal[data-active="false"]) { opacity: 0; }
+.board :global(.gds-die-signal) {
+  stroke-dasharray: 4 96;
+  stroke-dashoffset: 0;
+  animation: signalTravel 9s linear infinite;
+}
+.board :global(.gds-die-signal:nth-of-type(2n)) { animation-delay: -3s; }
+.board :global(.gds-die-signal:nth-of-type(3n)) { animation-delay: -6s; }
+.scanAperture {
+  position: absolute;
+  z-index: 1;
+  /* The aperture follows the chamfered die outline in the 840 × 460 viewBox. */
+  inset: 15.2% 9.76% 15.65%;
+  clip-path: polygon(2.5% 0, 97.5% 0, 100% 5.35%, 100% 94.65%, 97.5% 100%, 2.5% 100%, 0 94.65%, 0 5.35%);
+  overflow: hidden;
+  pointer-events: none;
+}
+.scan {
+  position: absolute;
+  inset: 0;
+  animation: scanPass 6s linear infinite;
+}
+.scan::before {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 12%;
+  content: "";
+  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--gds-laser) 8%, transparent));
+  border-block-end: 1px solid color-mix(in srgb, var(--gds-laser) 43%, transparent);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--gds-laser) 13%, transparent);
+}
+
+.reticle {
+  position: absolute;
+  z-index: 2;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  transform: translate(0, 0);
+  color: var(--scope-accent);
+  pointer-events: none;
+}
+.reticle, .probeHud { opacity: 0; transition: opacity 180ms ease-out; }
+.board:hover .reticle, .board:focus-visible .reticle, .board[data-touch-probe="true"] .reticle,
+.board:hover .probeHud, .board:focus-visible .probeHud, .board[data-touch-probe="true"] .probeHud { opacity: 1; }
+.probeHud {
+  position: absolute;
+  z-index: 3;
+  inset: 0 auto auto 0;
+  display: grid;
+  gap: 2px;
+  width: min(153px, calc(100% - 8px));
+  padding: 5px 7px;
+  border: 1px solid var(--scope-border);
+  border-radius: 5px;
+  background: #080e1aeb;
+  color: #b3c6d9;
+  font: 550 9px/1.3 var(--mono);
+  pointer-events: none;
+}
+.reticle > svg {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--scope-accent) 55%, transparent));
+}
+.reticle::before, .reticle::after { position: absolute; top: 0; left: 0; pointer-events: none; content: ""; }
+.reticle::before {
+  width: 200vw;
+  transform: translateX(-50%);
+  border-block-start: 1px dashed color-mix(in srgb, var(--scope-accent) 38%, transparent);
+}
+.reticle::after {
+  height: 200vh;
+  transform: translateY(-50%);
+  border-inline-start: 1px dashed color-mix(in srgb, var(--scope-accent) 38%, transparent);
+}
+
+.tools { margin-block-start: 8px; gap: 5px 8px; }
+.layerTitle { display: inline-flex; align-items: center; gap: 5px; margin-inline-end: 3px; color: #b5cadd; font-size: 11px; }
+.layerControls button { border-color: #3b5267; background: #111c2c; }
+.layerControls button i { width: 6px; height: 6px; border-radius: 50%; background: var(--metal); }
+.layerControls button[aria-pressed="false"] i { opacity: .55; }
+.layerControls button[data-metal-select="metal1"] { --metal: var(--gds-teal); }
+.layerControls button[data-metal-select="metal2"] { --metal: var(--gds-gold); }
+.layerControls button[data-metal-select="metal3"] { --metal: var(--gds-violet); }
+
+@keyframes signalTravel { to { stroke-dashoffset: -100; } }
+@keyframes scanPass {
+  0% { opacity: 0; transform: translateY(-12%); }
+  10%, 88% { opacity: .8; }
+  100% { opacity: 0; transform: translateY(100%); }
+}
+
+@media (max-width: 600px) {
+  .header, .tools { align-items: stretch; }
+  .modes { flex: 1 1 100%; }
+  .modes button { flex: 1 1 0; min-height: 37px; }
+  .layerControls { flex: 1 0 100%; }
+  .layerControls button { flex: 1 1 0; min-height: 37px; }
+  .reticle > svg { width: 20px; height: 20px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scan, .board :global(.gds-die-signal) { animation: none; }
+  .scan { display: none; }
+  .reticle, .probeHud, .board :global(.gds-die-metal) { transition: none; }
+}

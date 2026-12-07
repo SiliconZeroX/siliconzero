@@ -1,0 +1,267 @@
+"use client";
+
+import { Activity, ArrowRight, ArrowUpRight, CircleCheck, CircleX, Clock3, FlaskConical, Info, RotateCcw, X, Zap } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { liveDeploymentConfigured } from "@/config/prelaunch";
+import { useLocale } from "@/lib/locale";
+import { DAY, isBoardActive, nextHalvingSeconds } from "@/lib/protocolMath";
+import { type SandboxAction, useSandboxStore } from "@/lib/sandboxStore";
+import { sandboxNoticeText } from "@/lib/sandboxText";
+import type { NetlistProof } from "@/lib/tapeNetlist";
+import { isExplicitJudgeDemo, readMpwBoardId, resolveMainnetSection, resolveWorkbenchRoute, type MainnetSection, type SandboxRoute } from "@/lib/workbenchRoute";
+import { GdsMicroscopeCanvas } from "./GdsMicroscopeCanvas";
+import { IrisHuntPanel, IrisHuntView, type IrisMode } from "./IrisHuntPanel";
+import { KpiStrip } from "./KpiStrip";
+import { ActivationProgress, LaunchBanner, type ActivationSource } from "./LaunchBanner";
+import { LiveLithoPreview } from "./LiveLithoPreview";
+import { LiveMpwMarketView } from "./LiveMpwMarketView";
+import { useRegistrySnapshot } from "./LiveRegistryPanel";
+import { LithoFabView } from "./LithoFabView";
+import { MpwMarketView } from "./MpwMarketView";
+import { Navbar } from "./Navbar";
+import { PqcParetoChart } from "./PqcParetoChart";
+import { PqcSwarmView } from "./PqcSwarmView";
+import { QuickStartBar } from "./QuickStartBar";
+import { Test1QuickStartPanel } from "./Test1QuickStartPanel";
+import { ActivityRecords, SectionTitle, type PanelProps } from "./ui";
+import { XLayerView } from "./XLAYERView";
+
+const titles = {
+  litho: { title: ["光刻工坊", "Litho Fab"], description: ["选一套方案，缺少的材料随订单补齐。", "Choose a preset and buy any missing materials with your order."] },
+  iris: { title: ["IRIS 审计", "IRIS Hunt"], description: ["完成合成硬件审计的提交、揭示和结算，或用 24h 探针发起挑战。", "Run synthetic hardware-audit scenarios through the commit, reveal, and settlement stages."] },
+  pqc: { title: ["PQC 量子优化", "PQC Swarm"], description: ["重放设计候选，比较门数、深度和面积的变化。", "Replay design candidates and measure how they improve the gates, depth and area frontier."] },
+  mpw: { title: ["MPW 市场", "MPW Market"], description: ["登记 Test1 母板、租用流片槽位，或获得可复用设计的许可。", "Register a Test1 motherboard, rent fabrication slots, and license reusable core designs."] },
+} as const;
+
+function readLocation() {
+  const { search, hash } = window.location;
+  const [section, query] = hash.slice(1).split("?", 2);
+  const options = new URLSearchParams(query);
+  const preset = options.get("preset");
+  return {
+    route: resolveWorkbenchRoute(search, hash, liveDeploymentConfigured),
+    judgeDemo: isExplicitJudgeDemo(search),
+    section: resolveMainnetSection(hash),
+    selectedBoardId: readMpwBoardId(hash),
+    focusSettlement: section === "litho" && options.get("focus") === "settlement",
+    focusProof: section === "overview" && options.get("focus") === "test1",
+    fabPreset: preset === "starter" || preset === "netlist" ? preset : undefined,
+  } as const;
+}
+
+export function Workbench() {
+  const { t } = useLocale();
+  const [location, setLocation] = useState<ReturnType<typeof readLocation> | null>(null);
+
+  useEffect(() => {
+    const update = () => {
+      if (window.location.hash === "#workbench") return;
+      setLocation(readLocation());
+      window.scrollTo(0, 0);
+    };
+    setLocation(readLocation());
+    window.addEventListener("hashchange", update);
+    window.addEventListener("popstate", update);
+    return () => {
+      window.removeEventListener("hashchange", update);
+      window.removeEventListener("popstate", update);
+    };
+  }, []);
+
+  if (location === null) return <main className="workbench" aria-busy="true"><LaunchBanner /><div className="activation-rail"><ActivationProgress activationCount={liveDeploymentConfigured ? null : 0n} source={liveDeploymentConfigured ? "loading" : "unconfigured"} /></div><p role="status">{t("正在打开 SiliconZero…", "Opening SiliconZero…")}</p></main>;
+  if (location.route === "xlayer") return <XLayerWorkbench section={location.section} selectedBoardId={location.selectedBoardId} />;
+  return <SandboxWorkbench route={location.route} judgeDemo={location.judgeDemo} selectedBoardId={location.selectedBoardId} focusSettlement={location.focusSettlement} focusProof={location.focusProof} fabPreset={location.fabPreset} />;
+}
+
+function XLayerWorkbench({ section, selectedBoardId }: { section: MainnetSection; selectedBoardId?: string }) {
+  const { t } = useLocale();
+  const registry = useRegistrySnapshot(liveDeploymentConfigured);
+  const count = liveDeploymentConfigured ? registry.snapshot?.registeredCount ?? null : 0n;
+  const source = !liveDeploymentConfigured ? "unconfigured" : registry.snapshot ? "registry" : registry.error ? "unavailable" : "loading";
+  return <>
+    <a className="skip-link" href="#workbench">{t("跳到工作台", "Skip to workbench")}</a>
+    <Navbar route="xlayer" section={section} mainnetConfigured={liveDeploymentConfigured} />
+    <main id="workbench" className="workbench" tabIndex={-1} aria-busy="false">
+      <LaunchBanner />
+      <div className="activation-rail"><ActivationProgress activationCount={count} source={source} /></div>
+      {section === "mpw" && <LiveMpwMarketView blockNumber={registry.snapshot?.blockNumber} />}
+      {section === "litho" && <LiveLithoPreview blockNumber={registry.snapshot?.blockNumber} selectedBoardId={selectedBoardId} genesisLive={registry.snapshot?.genesisState === "live"} />}
+      {section === "xlayer" && <XLayerView registry={registry} />}
+      <footer className="footer"><strong>SiliconZero</strong><span>{liveDeploymentConfigured ? t("X Layer 主网预激活", "X Layer Mainnet · Pre-Launch") : t("X Layer 主网 · 所有权核验", "X Layer Mainnet · ownership lookup")}</span><a href="?demo=1">{t("评委沙盒", "Judge Sandbox")} <ArrowUpRight size={14} /></a></footer>
+    </main>
+  </>;
+}
+
+function SandboxWorkbench({ route, judgeDemo, selectedBoardId, focusSettlement, focusProof, fabPreset }: {
+  route: SandboxRoute;
+  judgeDemo: boolean;
+  selectedBoardId?: string;
+  focusSettlement: boolean;
+  focusProof: boolean;
+  fabPreset?: "starter" | "netlist";
+}) {
+  const { locale, t } = useLocale();
+  const { state, dispatch, ready } = useSandboxStore();
+  const [node, setNode] = useState(3);
+  const [irisMode, setIrisMode] = useState<IrisMode>("iris");
+  const [verifiedDesign, setVerifiedDesign] = useState<{ tokenId: string; gates: number; nand: number; depth: number; title: string; selection: number }>();
+  const [showVerifiedDie, setShowVerifiedDie] = useState(false);
+  const [fabLogBeforeSubmit, setFabLogBeforeSubmit] = useState<string | null>(null);
+
+  function rememberTapeCode(proof: NetlistProof) {
+    setShowVerifiedDie(true);
+    setVerifiedDesign((previous) => ({
+      tokenId: proof.tokenId,
+      gates: proof.netlist.gates.length,
+      nand: proof.netlist.nand,
+      depth: proof.netlist.depth,
+      title: `TapeCode-Test1 #${proof.tokenId}`,
+      selection: (previous?.selection ?? 0) + 1,
+    }));
+  }
+
+  function fromTapeCode(proof: NetlistProof) {
+    rememberTapeCode(proof);
+    setNode(3);
+    window.location.hash = "litho?preset=netlist";
+  }
+
+  function startAudit(mode: IrisMode) {
+    setIrisMode(mode);
+    window.location.hash = "iris";
+  }
+
+  const details = { state, dispatch };
+  const notice = state.notice;
+  const latestLog = state.logs[0];
+  const fabricationToast = route === "litho" && fabLogBeforeSubmit !== null && latestLog?.type === "FAB COMPLETE"
+    && latestLog.id !== fabLogBeforeSubmit && notice?.kind === "success" && notice.message.startsWith("Fabricated ");
+  const simulatedRegistrations = judgeDemo && isBoardActive(state) ? 1n : 0n;
+  const lowBalance = judgeDemo && state.balance < 50;
+  const starterFabricated = state.chips.some((chip) => chip.owner === state.wallet && chip.node === 3);
+  const noticeMessage = notice?.message;
+  const noticeKind = notice?.kind;
+
+  function dispatchLitho(action: SandboxAction) {
+    if (action.type === "CHECKOUT_FAB") setFabLogBeforeSubmit(latestLog?.id ?? "");
+    dispatch(action);
+  }
+
+  useEffect(() => {
+    if (!noticeMessage || noticeKind === "error") return;
+    const timeout = window.setTimeout(() => dispatch({ type: "DISMISS_NOTICE" }), 4_000);
+    return () => window.clearTimeout(timeout);
+  }, [dispatch, noticeKind, noticeMessage]);
+
+  const focusTest1 = useCallback(() => {
+    const section = document.getElementById("tapecode-proof");
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    section?.scrollIntoView({ block: "start", behavior: reducedMotion ? "instant" : "smooth" });
+    section?.querySelector("input")?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    if (!focusProof || route !== "overview") return;
+    const frame = window.requestAnimationFrame(focusTest1);
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusProof, focusTest1, route]);
+
+  return <>
+    <a className="skip-link" href="#workbench">{t("跳到工作台", "Skip to workbench")}</a>
+    <Navbar route={route} mainnetConfigured={liveDeploymentConfigured} balance={state.balance} halvingDays={Math.floor(nextHalvingSeconds(state) / DAY)} highlightFaucet={lowBalance} faucet={() => dispatch({ type: "FAUCET" })} />
+    <main id="workbench" className="workbench" tabIndex={-1} aria-busy={!ready}>
+      <LaunchBanner />
+      {route === "overview" && <>
+        <section className="hero overview-hero">
+          <div className="hero-copy">
+            <span className="hero-mode"><i className="status-dot green" />{t("X Layer 核验 · 免钱包沙盒", "X Layer verification · Wallet-free sandbox")}</span>
+            <h1>{t("从网表到", "Netlist to ")}<span>{t("芯片", "silicon")}</span></h1>
+            <p>{t("核验真实 Test1 网表，一键模拟流片、挖矿与结算。", "Verify your Test1 netlist on X Layer, then fabricate and mine in the sandbox.")}</p>
+            <div className="hero-actions">
+              <a className="button button-primary" href="#litho?preset=starter">{t("一键流片开挖", "Fabricate & mine")} <ArrowRight size={16} aria-hidden="true" /></a>
+              <button className="button button-secondary" type="button" onClick={focusTest1}>{t("验证我的 TCT1 主板", "Verify my Test1")}</button>
+            </div>
+          </div>
+          <HeroIllustration activationCount={simulatedRegistrations} source={judgeDemo ? "sandbox" : "unconfigured"} />
+        </section>
+        <QuickStartBar milestones={state.milestones} starterFabricated={starterFabricated} focusTest1={focusTest1} />
+        <div className="overview-workspace">
+          <div id="tapecode-proof" className="proof-anchor">
+            <Test1QuickStartPanel
+              judgeDemo={judgeDemo}
+              sandboxTokenId={state.motherboard.tokenId}
+              activated={state.milestones.test1Activated && isBoardActive(state) && state.motherboard.owner === state.wallet}
+              initialTokenId={verifiedDesign?.tokenId}
+              onInvalidateProof={() => setShowVerifiedDie(false)}
+              onVerify={(proof) => { rememberTapeCode(proof); dispatch({ type: "MARK_TEST1_VERIFIED" }); }}
+              onUseDesign={fromTapeCode}
+              onActivate={() => dispatch({ type: "SOFT_STAKE", active: true })}
+            />
+          </div>
+          <KpiStrip state={state} />
+        </div>
+        <div className="overview-stage">
+          <GdsMicroscopeCanvas proof={showVerifiedDie ? verifiedDesign : undefined} />
+          <aside className="overview-aside">
+            <section className="surface pqc-panel">
+              <SectionTitle icon={Activity} title={t("PQC 三维帕累托前沿", "PQC 3D Pareto frontier")} action={<a className="icon-button" aria-label={t("打开 PQC 量子优化", "Open PQC Swarm")} href="#pqc"><ArrowUpRight size={17} /></a>} />
+              <PqcParetoChart points={state.points.filter((point) => point.track === "pqc")} />
+              <div className="switch-row">
+                <div><strong><Zap size={14} /> {t("量子危机", "Quantum crisis")}</strong><small>{t("紧急赛道权重 2×", "2× emergency track weight")}</small></div>
+                <button className="switch" type="button" role="switch" aria-label={t("触发量子危机 (2×)", "Trigger Quantum Crisis (2×)")} aria-checked={state.crisis} onClick={() => dispatch({ type: "CRISIS", active: !state.crisis })}><span /></button>
+              </div>
+            </section>
+            <IrisHuntPanel state={state} open={startAudit} />
+          </aside>
+        </div>
+        <SandboxActivity {...details} />
+      </>}
+      {route !== "overview" && <>
+        <section className="page-heading">
+          <div>
+            <div className="page-status">
+              <span className="mode-tag sandbox-tag"><FlaskConical size={12} /> {t("沙盒模式", "SANDBOX MODE")}</span>
+              {route === "pqc" && <span className="mode-tag adapter-tag" title={t("适配接口就绪，结算使用沙盒数据。", "The adapter interface is ready. Settlements use sandbox data.")}><i className="status-dot green" aria-hidden="true" />{t("TapeSwarm UTXO 适配器 · 已就绪", "TapeSwarm UTXO Adapter · Ready")}</span>}
+            </div>
+            <h1>{t(titles[route].title[0], titles[route].title[1])}</h1>
+            <p>{t(titles[route].description[0], titles[route].description[1])}</p>
+          </div>
+          <div className="faucet-callout">
+            {route === "litho" && lowBalance && <span className="faucet-hint" id="litho-faucet-hint">{t("先领测试币", "Get test SIL first")}</span>}
+            <button type="button" className={`button ${route === "litho" && lowBalance ? "button-primary faucet-pulse" : "button-secondary"}`} aria-describedby={route === "litho" && lowBalance ? "litho-faucet-hint" : undefined} onClick={() => dispatch({ type: "FAUCET" })}>{t("领测试币 · +1,000 SIL", "Sandbox Faucet · +1,000 SIL")}</button>
+          </div>
+        </section>
+        {route === "litho" && <LithoFabView key={`${verifiedDesign?.selection ?? 0}:${selectedBoardId ?? ""}:${fabPreset ?? ""}`} state={state} dispatch={dispatchLitho} node={node} chooseNode={setNode} verifiedDesign={verifiedDesign} initialPreset={fabPreset} initialBoardId={selectedBoardId} focusSettlement={focusSettlement} />}
+        {route === "iris" && <IrisHuntView {...details} mode={irisMode} setMode={setIrisMode} />}
+        {route === "pqc" && <PqcSwarmView {...details} />}
+        {route === "mpw" && <MpwMarketView {...details} />}
+      </>}
+      <footer className="footer"><strong>SiliconZero</strong><span>{t("本地模拟 · Test1 数据来自 X Layer", "Local simulation · Test1 lookups read X Layer")}</span><a href="?demo=0#xlayer">{liveDeploymentConfigured ? t("X Layer 主网预激活", "X Layer Pre-Launch") : t("Test1 链上所有权", "Live Test1 ownership")} <ArrowUpRight size={14} /></a></footer>
+    </main>
+    {ready && notice && <div key={fabricationToast ? latestLog.id : "notice"} className={`toast ${notice.kind}${fabricationToast ? " fab-toast" : ""}`} role={notice.kind === "error" ? "alert" : "status"}>
+      {notice.kind === "error" ? <CircleX size={18} /> : notice.kind === "info" ? <Info size={18} /> : <CircleCheck size={18} />}
+      <span>{sandboxNoticeText(notice.message, locale)}</span>
+      <button type="button" aria-label={t("关闭提示", "Dismiss notification")} onClick={() => dispatch({ type: "DISMISS_NOTICE" })}><X size={16} /></button>
+    </div>}
+  </>;
+}
+
+function HeroIllustration({ activationCount, source }: { activationCount: bigint; source: ActivationSource }) {
+  return <div className="hero-glass">
+    <div className="hero-visual" aria-hidden="true">
+      <div className="hero-wafer">{Array.from({ length: 24 }, (_, index) => <i key={index} />)}</div>
+      <div className="hero-euv-line" />
+    </div>
+    <ActivationProgress activationCount={activationCount} source={source} />
+  </div>;
+}
+
+function SandboxActivity({ state, dispatch }: PanelProps) {
+  const { t } = useLocale();
+  const [confirmReset, setConfirmReset] = useState(false);
+  return <section className="surface tool-panel activity-panel">
+    <SectionTitle icon={Activity} title={t("沙盒活动记录", "Sandbox ledger")} description={t("查看模拟流片、审计和结算记录。", "Fabrication, audits and settlement appear here.")} action={<button type="button" className="button button-secondary" onClick={() => dispatch({ type: "ADVANCE", seconds: DAY })}><Clock3 size={15} /> {t("推进 24 小时", "Advance 24h")}</button>} />
+    <ActivityRecords logs={state.logs.slice(0, 5)} />
+    <div className="reset-row">{confirmReset ? <><span>{t("清除本浏览器的模拟余额和活动？", "Clear this browser’s simulated balances and activity?")}</span><button type="button" className="button button-danger" onClick={() => { dispatch({ type: "RESET" }); setConfirmReset(false); }}>{t("确认重置", "Confirm reset")}</button><button type="button" className="button button-secondary" onClick={() => setConfirmReset(false)}>{t("取消", "Cancel")}</button></> : <button type="button" className="button button-secondary" onClick={() => setConfirmReset(true)}><RotateCcw size={14} /> {t("重置沙盒", "Reset sandbox")}</button>}</div>
+  </section>;
+}
