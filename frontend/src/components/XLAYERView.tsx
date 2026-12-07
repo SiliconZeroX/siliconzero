@@ -9,6 +9,8 @@ import { tapeCodeTest1Abi } from "@/lib/abis";
 import { useLocale } from "@/lib/locale";
 import { parseTest1TokenId } from "@/lib/prelaunchClient";
 import { transactionMessage } from "@/lib/prelaunchWallet";
+import type { NetlistProof } from "@/lib/tapeNetlist";
+import { GdsMicroscopeCanvas } from "./GdsMicroscopeCanvas";
 import { LiveRegistryPanel, WalletButtons, type useRegistrySnapshot } from "./LiveRegistryPanel";
 import { TapeNetlistProof } from "./TapeNetlistProof";
 import { usePrelaunchWallet } from "./usePrelaunchWallet";
@@ -92,7 +94,12 @@ export function XLayerView({ registry, onVerify, onActivate }: {
   onActivate?: () => void;
 }) {
   const { t } = useLocale();
-  const wallet = usePrelaunchWallet(liveDeploymentConfigured);
+  const wallet = usePrelaunchWallet(false);
+  const [walletProof, setWalletProof] = useState<NetlistProof>();
+  const activeProof = walletProof && wallet.connection?.account.toLowerCase() === walletProof.owner.toLowerCase()
+    ? walletProof
+    : undefined;
+
   return <div className="view-stack">
     <section className="page-heading">
       <div><span className="mode-tag live-tag"><i className="status-dot" />{t("X Layer 主网 · 196", "X Layer mainnet · 196")}</span><h1>{liveDeploymentConfigured ? t("主网预激活", "Mainnet pre-activation") : t("主网只读核验", "Read-only Test1 verification")}</h1></div>
@@ -104,10 +111,13 @@ export function XLayerView({ registry, onVerify, onActivate }: {
         {liveDeployment.registry} <ArrowUpRight size={14} aria-hidden="true" />
       </a>
     </div>}
-    {liveDeploymentConfigured ? <LiveRegistryPanel wallet={wallet} registry={registry} onVerify={onVerify} onActivate={onActivate} />
+    {liveDeploymentConfigured ? <LiveRegistryPanel wallet={wallet} registry={registry} onVerify={onVerify} onActivate={onActivate} onWalletProof={setWalletProof} />
       : <>
         <TapeNetlistProof compact onVerified={onVerify} footer={<p className="read-only-callout">{t("主网 Registry 尚未配置。此页可核验 Test1，沙盒可试用激活流程。", "The mainnet registry is unconfigured. Verify Test1 here and try activation in the sandbox.")}</p>} />
         <div className="two-column"><Test1OwnershipLookup /><ReadOnlyWallet wallet={wallet} /></div>
       </>}
+    {activeProof && <div className="proof-anchor" id="wallet-netlist-gds" tabIndex={-1}>
+      <GdsMicroscopeCanvas proof={{ tokenId: activeProof.tokenId, nand: activeProof.netlist.nand, depth: activeProof.netlist.depth }} />
+    </div>}
   </div>;
 }

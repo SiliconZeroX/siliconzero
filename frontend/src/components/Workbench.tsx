@@ -55,7 +55,7 @@ export function Workbench() {
 
   useEffect(() => {
     const update = () => {
-      if (window.location.hash === "#workbench") return;
+      if (window.location.hash === "#workbench" || window.location.hash === "#wallet-netlist-gds") return;
       setLocation(readLocation());
       window.scrollTo(0, 0);
     };
