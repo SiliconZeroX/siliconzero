@@ -1,24 +1,17 @@
-import { ArrowUpRight, CircuitBoard, Clock3, RefreshCw, ShieldCheck, Wallet } from "lucide-react";
+import { ArrowRight, ArrowUpRight, CircuitBoard, Clock3, RefreshCw, ShieldCheck, Wallet } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type Address, type Hash, isAddressEqual } from "viem";
+import { type Hash, isAddressEqual } from "viem";
 import { xLayer } from "@/config/chains";
 import { useLocale } from "@/lib/locale";
-import { type LiveSnapshot, type LiveToken, readLiveSnapshot, readLiveToken, readRegisteredPage, verifyRegisteredTokens } from "@/lib/prelaunchClient";
-import { type RegistryAction, sendRegistryAction, transactionMessage, waitForRegistryReceipt } from "@/lib/prelaunchWallet";
+import { type LiveSnapshot, type LiveToken, type WalletTest1, readLiveSnapshot, readLiveToken, readWalletTest1 } from "@/lib/prelaunchClient";
+import { type RegistryAction, type WalletConnection, hasErrorCode, sendRegistryAction, switchToXLayer, transactionMessage, waitForRegistryReceipt } from "@/lib/prelaunchWallet";
+import { readTest1Netlist, type NetlistProof } from "@/lib/tapeNetlist";
+import { readCachedWalletIds, saveWalletIds } from "@/lib/walletTest1Cache";
 import { TapeNetlistProof } from "./TapeNetlistProof";
 import type { usePrelaunchWallet } from "./usePrelaunchWallet";
 import { Empty, SectionTitle, shortAddress, Stat } from "./ui";
 
 type WalletSession = ReturnType<typeof usePrelaunchWallet>;
-type History = {
-  account: Address;
-  ids: Set<bigint>;
-  latest: bigint;
-  nextBlock: bigint | null;
-  active: LiveToken[];
-  unavailable: number;
-};
-type Transaction = { phase: "checking" | "wallet" | "submitted" | "confirmed" | "failed"; message: string; hash?: Hash; action: RegistryAction };
 
 const explorer = xLayer.blockExplorers.default.url;
 
@@ -59,62 +52,22 @@ export function useRegistrySnapshot(enabled: boolean) {
   return { snapshot, error, loading, refresh };
 }
 
-function useRegistrationHistory(account: Address | undefined, blockNumber: bigint | undefined) {
-  const [history, setHistory] = useState<History>();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const current = useRef<History | undefined>(undefined);
-  const revision = useRef(0);
-  const invalidate = useCallback(() => { ++revision.current; }, []);
-  const refresh = useCallback(async (older = false) => {
-    if (!account || blockNumber === undefined) return;
-    const serial = ++revision.current;
-    const previous = current.current?.account === account ? current.current : undefined;
-    const ids = new Set(previous?.ids);
-    let nextBlock = previous?.nextBlock ?? null;
-    setLoading(true);
-    setError("");
-    try {
-      if (older && nextBlock !== null) {
-        const page = await readRegisteredPage(account, nextBlock);
-        for (const id of page.tokenIds) ids.add(id);
-        nextBlock = page.nextBlock;
-      } else if (!previous || blockNumber > previous.latest) {
-        const page = await readRegisteredPage(account, blockNumber, previous ? previous.latest + 1n : 0n);
-        for (const id of page.tokenIds) ids.add(id);
-        if (!previous || page.nextBlock !== null) nextBlock = page.nextBlock;
-      }
-      const verified = await verifyRegisteredTokens(account, ids, blockNumber);
-      if (serial === revision.current) {
-        const latest = { account, ids, nextBlock, latest: blockNumber, ...verified };
-        current.current = latest;
-        setHistory(latest);
-      }
-    } catch {
-      if (serial === revision.current) setError("Registration history is unavailable from the RPC. Enter a Test1 token ID to check it directly.");
-    } finally {
-      if (serial === revision.current) setLoading(false);
-    }
-  }, [account, blockNumber]);
-
-  useEffect(() => {
-    if (account && blockNumber !== undefined) void refresh();
-    else { setLoading(false); setError(""); }
-    return invalidate;
-  }, [account, blockNumber, invalidate, refresh]);
-  return { history: history?.account === account ? history : undefined, loading, error, refresh };
-}
-
 export function WalletButtons({ wallet, live }: { wallet: WalletSession; live: boolean }) {
   const { t } = useLocale();
   const { connection, busy, error } = wallet;
   return <>
-    <div className="inline-actions">
+    {connection ? <div className="inline-actions">
+      <details>
+        <summary className="cursor-pointer rounded-sm text-xs leading-6 text-slate-300 hover:text-white">
+          {t("已连接", "Connected")} <strong title={connection.account}>{shortAddress(connection.account)}</strong> · {connection.chainId === xLayer.id ? "X Layer (196)" : connection.chainId ? t(`链 ${connection.chainId}`, `Chain ${connection.chainId}`) : "—"}
+        </summary>
+        <button className="button button-secondary mt-2" type="button" disabled={busy} onClick={wallet.disconnect}>{t("断开钱包", "Disconnect wallet")}</button>
+      </details>
+      {live && connection.chainId !== xLayer.id && <button className="button button-secondary" type="button" disabled={busy} onClick={() => void wallet.switchChain()}>{t("切换到 X Layer", "Switch to X Layer")}</button>}
+    </div> : <div className="inline-actions">
       <button className="button button-primary" type="button" disabled={busy} onClick={() => void wallet.connect("okx")}><Wallet size={16} />{t("连接 OKX 钱包", "Connect OKX Wallet")}</button>
       <button className="button button-secondary" type="button" disabled={busy} onClick={() => void wallet.connect("metamask")}><Wallet size={16} />{t("连接 MetaMask", "Connect MetaMask")}</button>
-      {live && connection && connection.chainId !== xLayer.id && <button className="button button-secondary" type="button" disabled={busy} onClick={() => void wallet.switchChain()}>{t("切换到 X Layer", "Switch to X Layer")}</button>}
-      {connection && <button className="button button-secondary" type="button" disabled={busy} onClick={wallet.disconnect}>{t("断开钱包", "Disconnect wallet")}</button>}
-    </div>
+    </div>}
     {busy && <p className="read-only-callout" role="status">{t("请在钱包中确认连接或网络切换。", "Respond to the connection or network prompt in your wallet.")}</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
   </>;
@@ -125,195 +78,369 @@ function formatGenesisTime(value: bigint) {
   return `${new Date(Number(value) * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
-export function LiveRegistryPanel({ wallet, registry, onVerify, onActivate }: {
+
+type WalletLookup = { account: WalletConnection["account"]; result?: WalletTest1; loading: boolean };
+type Failure = "declined" | "walletBusy" | "reverted" | "replaced" | "failed";
+type Transaction = {
+  account: WalletConnection["account"];
+  action: RegistryAction;
+  phase: "checking" | "switching" | "wallet" | "submitted" | "confirmed" | "failed";
+  hash?: Hash;
+  failure?: Failure;
+  waitingForReceipt?: boolean;
+};
+type QueueProgress = { index: number; total: number; tokenId: bigint };
+const TEST1_MARKET = "https://web3.okx.com/nft/collection/xlayer/tapecode-test1";
+const estimatedHashrates = [100, 125, 150, 180];
+
+function sameWallet(current: WalletConnection | null, expected: WalletConnection) {
+  return current?.provider === expected.provider && current.account === expected.account;
+}
+
+function MpwOptions({ token, disabled, onSubmit }: {
+  token: LiveToken; disabled: boolean; onSubmit: (action: RegistryAction) => void;
+}) {
+  const { t } = useLocale();
+  const [open, setOpen] = useState(token.marketOpen);
+  const [fee, setFee] = useState(String(token.feeBps));
+  const feeBps = Number(fee);
+  const validFee = /^\d{4}$/.test(fee) && feeBps >= 1000 && feeBps <= 1500;
+  return <form className="live-mpw-form" onSubmit={(event) => {
+    event.preventDefault();
+    if (validFee && !disabled) onSubmit({ type: "mpw", tokenId: token.tokenId, open, feeBps });
+  }}>
+    <label className="check-card"><input type="checkbox" checked={open} onChange={(event) => setOpen(event.target.checked)} disabled={disabled} />{t("开放 MPW 槽位", "Open MPW slots")}</label>
+    <label className="field">{t("MPW 费率（基点）", "MPW fee (bps)")}<input type="number" min={1000} max={1500} step={1} value={fee} onChange={(event) => setFee(event.target.value)} disabled={disabled} required /></label>
+    <button type="submit" className="button button-primary" disabled={disabled || !validFee}>{t("保存 MPW 设置", "Save MPW configuration")}</button>
+  </form>;
+}
+
+function RegistryProgress({ transaction, onCheck }: { transaction: Transaction; onCheck: () => void }) {
+  const { t } = useLocale();
+  const failures = {
+    declined: t("已取消钱包签名。", "The wallet request was declined."),
+    walletBusy: t("钱包有待确认的请求，请在钱包里处理。", "Open your wallet to respond to the pending request."),
+    reverted: t("这笔交易已在链上回退。", "The transaction reverted on-chain."),
+    replaced: t("钱包已替换或取消这笔交易。", "The wallet replaced or cancelled this transaction."),
+    failed: t("交易未提交。请核对钱包、网络和持仓后重试。", "The transaction was not submitted. Check your wallet, network, and ownership before retrying."),
+  };
+  const message = {
+    checking: t("正在复核链上持仓…", "Rechecking ownership on X Layer…"),
+    switching: t("请在钱包中切换到 X Layer…", "Switch to X Layer in your wallet…"),
+    wallet: t("等待钱包签名", "Waiting for wallet signature"),
+    submitted: transaction.waitingForReceipt
+      ? t("交易已提交，等待 RPC 回执。", "Submitted. Waiting for the RPC receipt.")
+      : t("X Layer 打包中", "Confirming on X Layer"),
+    confirmed: transaction.action.type === "stake" ? t("登记成功", "Registration confirmed") : t("MPW 设置已保存", "MPW settings saved"),
+    failed: failures[transaction.failure ?? "failed"],
+  }[transaction.phase];
+  return <div className={"live-transaction " + (transaction.phase === "failed" ? "inline-error" : "")} role={transaction.phase === "failed" ? "alert" : "status"}>
+    <p>{message}</p>
+    {transaction.hash && <a href={`https://www.oklink.com/x-layer/evm/tx/${transaction.hash}`} target="_blank" rel="noreferrer">{t("查看 OKLink 交易", "View transaction on OKLink")} <ArrowUpRight size={14} /></a>}
+    {transaction.waitingForReceipt && <button className="button button-secondary" type="button" onClick={onCheck}>{t("查询交易回执", "Check transaction receipt")}</button>}
+  </div>;
+}
+
+export function LiveRegistryPanel({ wallet, registry, onVerify, onActivate, onWalletProof }: {
   wallet: WalletSession;
   registry: ReturnType<typeof useRegistrySnapshot>;
   onVerify?: () => void;
   onActivate?: () => void;
+  onWalletProof?: (proof: NetlistProof | undefined) => void;
 }) {
   const { locale, t } = useLocale();
-  const { connection } = wallet;
+  const { connection, current: walletCurrent } = wallet;
   const { snapshot, error, loading, refresh } = registry;
-  const { history, loading: historyLoading, error: historyError, refresh: refreshHistory } = useRegistrationHistory(connection?.account, snapshot?.blockNumber);
-  const [selection, setSelection] = useState({ tokenId: "421", revision: 0 });
+  const account = connection?.account;
+  const registryReady = Boolean(snapshot);
+  const [lookup, setLookup] = useState<WalletLookup>();
+  const [lookupRevision, setLookupRevision] = useState(0);
+  const forceLookup = useRef(false);
+  const proofRequest = useRef<AbortController | null>(null);
+  const [proofStatus, setProofStatus] = useState<{ tokenId: bigint; phase: "loading" | "verified" | "failed" }>();
   const [candidate, setCandidate] = useState<LiveToken>();
   const [checking, setChecking] = useState(false);
-  const [inspectError, setInspectError] = useState("");
-  const [open, setOpen] = useState(false);
-  const [fee, setFee] = useState("1000");
-  const [transaction, setTransaction] = useState<Transaction>();
-  const [transacting, setTransacting] = useState(false);
+  const [inspectError, setInspectError] = useState(false);
+  const [transactions, setTransactions] = useState<Record<string, Transaction>>({});
+  const [running, setRunning] = useState(false);
+  const [queue, setQueue] = useState<QueueProgress>();
   const pendingAction = useRef(false);
+  const unconfirmed = useRef<Transaction | undefined>(undefined);
   const inspectionRevision = useRef(0);
 
-  const ownsCandidate = Boolean(candidate && connection && isAddressEqual(candidate.owner, connection.account));
-  const feeBps = Number(fee);
-  const feeValid = /^\d{4}$/.test(fee) && feeBps >= 1_000 && feeBps <= 1_500;
-  const pending = transacting || transaction?.phase === "submitted";
-  const canWrite = Boolean(snapshot && ownsCandidate && connection?.chainId === xLayer.id && !wallet.busy && !checking && !pending);
-  const genesisLive = snapshot?.genesisState === "live";
+  const inventoryLookup = lookup?.account === account ? lookup : undefined;
+  const inventory = inventoryLookup?.result;
+  const tokens = inventory?.tokens ?? [];
+  const available = tokens.filter((token) => !token.active);
+  const active = tokens.filter((token) => token.active);
+  const waiting = Object.values(transactions).some((tx) => tx.phase === "submitted");
+  const busy = running || waiting;
+  const canWrite = registryReady && Boolean(connection) && !busy && !wallet.busy;
   const numberLocale = locale === "zh" ? "zh-CN" : "en-US";
+  const tiers = [t("标准 DUV", "Standard DUV"), t("先进 DUV", "Advanced DUV"), t("浸没式 DUV", "Immersion DUV"), t("旗舰 EUV", "Flagship EUV")];
   const genesisStates = {
-    unconfigured: t("未配置", "Not configured"),
-    unscheduled: t("未排程", "Unscheduled"),
-    scheduled: t("已排程", "Scheduled"),
-    live: t("已启动", "Started"),
+    unconfigured: t("未配置", "Not configured"), unscheduled: t("未排程", "Unscheduled"),
+    scheduled: t("已排程", "Scheduled"), live: t("已启动", "Started"),
   };
-  const genesisState = snapshot ? genesisStates[snapshot.genesisState] : t("待核验", "Unverified");
 
-  function showToken(token: LiveToken) {
-    setCandidate(token);
-    setFee(token.active ? String(token.feeBps) : "1000");
-    setOpen(token.active && token.marketOpen);
-  }
-
-  function chooseToken(token: LiveToken) {
-    ++inspectionRevision.current;
-    setChecking(false);
-    setInspectError("");
-    setSelection((current) => ({ tokenId: String(token.tokenId), revision: current.revision + 1 }));
-    showToken(token);
-  }
-
-  function clearInspection() {
+  const clearInspection = useCallback(() => {
     ++inspectionRevision.current;
     setCandidate(undefined);
     setChecking(false);
-    setInspectError("");
-  }
+    setInspectError(false);
+  }, []);
+
+  useEffect(() => {
+    clearInspection();
+    setProofStatus(undefined);
+    onWalletProof?.(undefined);
+    return () => { proofRequest.current?.abort(); };
+  }, [account, clearInspection, onWalletProof]);
+
+  useEffect(() => {
+    if (!account || !registryReady) return;
+    const controller = new AbortController();
+    setLookup((current) => ({ account, result: current?.account === account ? current.result : undefined, loading: true }));
+    const cachedIds = forceLookup.current ? [] : readCachedWalletIds(account);
+    forceLookup.current = false;
+    void readWalletTest1(account, controller.signal, cachedIds).then((result) => {
+      if (controller.signal.aborted || walletCurrent.current?.account !== account) return;
+      if (result.complete) saveWalletIds(account, result.tokens.map((token) => token.tokenId));
+      setLookup({ account, result, loading: false });
+    }, () => {
+      if (!controller.signal.aborted) setLookup({ account, loading: false });
+    });
+    return () => controller.abort();
+  }, [account, registryReady, lookupRevision, walletCurrent]);
 
   async function inspect(tokenId: bigint) {
     const serial = ++inspectionRevision.current;
     setCandidate(undefined);
-    setInspectError("");
+    setInspectError(false);
     setChecking(true);
     try {
       const latest = await refresh();
       if (!latest) throw new Error("Registry snapshot unavailable.");
       const token = await readLiveToken(tokenId, latest.blockNumber);
-      if (serial === inspectionRevision.current) showToken(token);
-    } catch (fault) {
-      if (serial === inspectionRevision.current) setInspectError(transactionMessage(fault, t("无法核验该 Test1 的登记状态。请检查编号后重试。", "Could not verify this Test1 registration. Check the token ID and try again.")));
+      if (serial === inspectionRevision.current) setCandidate(token);
+    } catch {
+      if (serial === inspectionRevision.current) setInspectError(true);
     } finally {
       if (serial === inspectionRevision.current) setChecking(false);
     }
   }
 
-  async function observeTransaction(hash: Hash, action: RegistryAction) {
+  async function verifyCard(tokenId: bigint) {
+    if (!connection) return;
+    proofRequest.current?.abort();
+    const controller = new AbortController();
+    proofRequest.current = controller;
+    onWalletProof?.(undefined);
+    setProofStatus({ tokenId, phase: "loading" });
     try {
-      const { receipt, replaced } = await waitForRegistryReceipt(hash);
-      if (replaced || receipt.status !== "success") {
-        setTransaction({ phase: "failed", message: replaced ? t("钱包已替换或取消这笔交易。", "The wallet replaced or cancelled this registry transaction.") : t("登记交易已回退。", "The registry transaction reverted."), hash: receipt.transactionHash, action });
-        return;
-      }
-      setTransaction({ phase: "confirmed", message: t(`登记交易已在区块 ${receipt.blockNumber} 确认。`, `Registry transaction confirmed at block ${receipt.blockNumber}.`), hash: receipt.transactionHash, action });
-      if (action.type === "stake") onActivate?.();
-      const latest = await refresh();
-      if (!latest) return;
-      const account = wallet.current.current?.account;
-      try {
-        const token = await readLiveToken(action.tokenId, latest.blockNumber);
-        if (account && wallet.current.current?.account === account && isAddressEqual(token.owner, account)) showToken(token);
-      } catch {
-        setInspectError(t("交易已确认。待 RPC 同步后可再次核验 Test1。", "Transaction confirmed. Verify Test1 again when the RPC has caught up."));
-      }
+      const proof = await readTest1Netlist(tokenId, controller.signal);
+      if (controller.signal.aborted || !sameWallet(wallet.current.current, connection)) return;
+      if (!isAddressEqual(proof.owner, connection.account)) throw new Error("Ownership changed.");
+      onWalletProof?.(proof);
+      onVerify?.();
+      setProofStatus({ tokenId, phase: "verified" });
     } catch {
-      setTransaction({ phase: "submitted", message: t("交易已提交，RPC 尚未返回回执。可在浏览器查看或重试。", "Transaction submitted. The RPC has not confirmed its receipt. Inspect it in the explorer or check again."), hash, action });
+      if (!controller.signal.aborted) setProofStatus({ tokenId, phase: "failed" });
     }
   }
 
-  async function submit(action: RegistryAction) {
-    if (!canWrite || !connection || pendingAction.current) return;
-    pendingAction.current = true;
-    setTransacting(true);
-    setTransaction({ phase: "checking", message: t("正在复核钱包、X Layer 和当前 Test1 所有权…", "Rechecking the wallet, X Layer, and current Test1 ownership…"), action });
+  function putTransaction(tx: Transaction) {
+    setTransactions((current) => ({ ...current, [String(tx.action.tokenId)]: tx }));
+  }
+
+  async function observeTransaction(tx: Transaction & { hash: Hash }) {
+    let result: Awaited<ReturnType<typeof waitForRegistryReceipt>>;
     try {
-      const signed = () => setTransaction({ phase: "wallet", message: t("请在钱包中核对登记交易。", "Review the registry transaction in your wallet."), action });
-      const hash = await sendRegistryAction(action, connection, () => wallet.current.current, signed);
-      setTransaction({ phase: "submitted", message: t("已提交登记交易，正在等待 X Layer 回执…", "Registry transaction submitted. Waiting for an X Layer receipt…"), hash, action });
-      await observeTransaction(hash, action);
-    } catch (fault) {
-      setTransaction({ phase: "failed", message: transactionMessage(fault, t("登记交易未提交。请检查钱包网络和所有权后重试。", "The registry transaction was not submitted. Check the wallet network and ownership, then try again.")), action });
+      result = await waitForRegistryReceipt(tx.hash);
+    } catch {
+      const waitingTx = { ...tx, waitingForReceipt: true };
+      unconfirmed.current = waitingTx;
+      putTransaction(waitingTx);
+      return false;
+    }
+    unconfirmed.current = undefined;
+    const { receipt, replaced } = result;
+    const hash = receipt.transactionHash;
+    if (replaced || receipt.status !== "success") {
+      putTransaction({ ...tx, hash, phase: "failed", failure: replaced ? "replaced" : "reverted", waitingForReceipt: false });
+      return false;
+    }
+
+    putTransaction({ ...tx, hash, phase: "confirmed", waitingForReceipt: false });
+    if (tx.action.type === "stake") onActivate?.();
+    const latest = await refresh();
+    try {
+      const block = latest && latest.blockNumber > receipt.blockNumber ? latest.blockNumber : receipt.blockNumber;
+      const token = await readLiveToken(tx.action.tokenId, block);
+      setLookup((current) => {
+        if (current?.account !== tx.account || !current.result) return current;
+        const known = current.result.tokens.filter((row) => row.tokenId !== token.tokenId);
+        const owned = isAddressEqual(token.owner, tx.account) ? [...known, token] : known;
+        owned.sort((a, b) => a.tokenId < b.tokenId ? -1 : a.tokenId > b.tokenId ? 1 : 0);
+        return { ...current, result: { ...current.result, tokens: owned, complete: BigInt(owned.length) === current.result.balance } };
+      });
+      setCandidate((current) => current?.tokenId === token.tokenId ? token : current);
+    } catch {
+      setLookupRevision((current) => current + 1);
+    }
+    return true;
+  }
+
+  async function submit(actions: readonly RegistryAction[]) {
+    if (!canWrite || !connection || pendingAction.current || unconfirmed.current || !actions.length) return;
+    pendingAction.current = true;
+    setRunning(true);
+    try {
+      for (const [index, action] of actions.entries()) {
+        if (!sameWallet(wallet.current.current, connection)) break;
+        if (actions.length > 1) setQueue({ index: index + 1, total: actions.length, tokenId: action.tokenId });
+        const tx = { account: connection.account, action, phase: "checking" } as const;
+        putTransaction(tx);
+        try {
+          if (wallet.current.current?.chainId !== xLayer.id) {
+            putTransaction({ ...tx, phase: "switching" });
+          }
+          await switchToXLayer(connection.provider);
+          const hash = await sendRegistryAction(action, connection, () => wallet.current.current, () => putTransaction({ ...tx, phase: "wallet" }));
+          const submitted = { ...tx, hash, phase: "submitted" } as const;
+          putTransaction(submitted);
+          if (!(await observeTransaction(submitted))) break;
+        } catch (fault) {
+          putTransaction({ ...tx, phase: "failed", failure: hasErrorCode(fault, 4001) ? "declined" : hasErrorCode(fault, -32002) ? "walletBusy" : "failed" });
+          break;
+        }
+      }
     } finally {
       pendingAction.current = false;
-      setTransacting(false);
+      setRunning(false);
+      setQueue(undefined);
     }
   }
 
   async function checkReceipt() {
-    if (transaction?.phase !== "submitted" || !transaction.hash || pendingAction.current) return;
+    const tx = unconfirmed.current;
+    if (!tx?.hash || pendingAction.current) return;
     pendingAction.current = true;
-    setTransacting(true);
-    try { await observeTransaction(transaction.hash, transaction.action); }
-    finally { pendingAction.current = false; setTransacting(false); }
+    setRunning(true);
+    putTransaction({ ...tx, waitingForReceipt: false });
+    try { await observeTransaction({ ...tx, hash: tx.hash }); }
+    finally { pendingAction.current = false; setRunning(false); }
   }
 
+  function progress(tokenId: bigint) {
+    const tx = transactions[String(tokenId)];
+    return tx && tx.account === account ? <RegistryProgress transaction={tx} onCheck={() => void checkReceipt()} /> : null;
+  }
+
+  const manualCanWrite = canWrite && !checking && Boolean(candidate && connection && isAddressEqual(candidate.owner, connection.account));
+  const outstanding = Object.values(transactions).find((tx) => tx.phase === "submitted");
+  const outstandingOutsideCards = outstanding && (outstanding.account !== account || !tokens.some(({ tokenId }) => outstanding.action.tokenId === tokenId));
+
   return <>
-    <div id="live-test1-activation" className="proof-anchor">
-      <TapeNetlistProof compact key={selection.revision} initialTokenId={selection.tokenId}
-        title={t("核验并激活 Test1", "Verify and activate Test1")}
-        description={t("核验真实网表与当前持有人。激活只需持有人签署登记交易。", "Verify the live netlist and owner. The owner signs a registry transaction to activate Test1.")}
-        onTokenChange={clearInspection}
-        onTokenSubmit={(tokenId) => void inspect(tokenId)}
-        onVerified={onVerify}
-        disabled={pending}
-        footer={<div className="mt-4">
-          {checking && <p className="read-only-callout" role="status">{t("正在核对链上所有权及登记状态…", "Checking on-chain ownership and registration…")}</p>}
-          {inspectError && <p className="inline-error" role="alert">{inspectError}</p>}
-          {candidate && <div className="live-result">
-            <div className="stat-grid three">
-              <Stat label={t("编号", "Token")} value={`#${candidate.tokenId}`} />
-              <Stat label={t("当前持有人", "Current owner")} value={<a href={`${explorer}/address/${candidate.owner}`} target="_blank" rel="noreferrer">{shortAddress(candidate.owner)} <ArrowUpRight size={12} className="inline-block" /></a>} />
-              <Stat label={t("登记状态", "Registration")} value={candidate.active ? t("已激活", "Active") : t("待激活", "Inactive")} />
+    <section id="live-test1-activation" className="surface tool-panel proof-panel proof-anchor">
+      <SectionTitle icon={CircuitBoard} title={t("我的 Test1 资产", "Your Test1 assets")}
+        description={t("连接钱包自动查找持仓。登记只需签署 X Layer 交易，Test1 始终留在你的钱包里。", "Connect to find your Test1. Register on X Layer while keeping your NFTs in your wallet.")}
+        action={account && inventoryLookup && <button className="button button-secondary" type="button" disabled={busy || inventoryLookup.loading}
+          onClick={() => { forceLookup.current = true; setLookupRevision((current) => current + 1); }}><RefreshCw size={15} aria-hidden="true" />{t("刷新资产", "Refresh assets")}</button>} />
+      <div className="mt-3"><WalletButtons wallet={wallet} live /></div>
+      {!account && <a className="button button-secondary mt-3" href="?demo=1">{t("免钱包体验评委沙盒", "Try the wallet-free judge sandbox")} <ArrowRight size={15} aria-hidden="true" /></a>}
+      {account && (inventoryLookup?.loading || (!inventoryLookup && !error)) && <p className="read-only-callout" role="status">{t("正在从 X Layer 查找钱包里的 Test1…", "Finding your Test1 on X Layer…")}</p>}
+      {account && !inventory && !inventoryLookup?.loading && (inventoryLookup || error) && <p className="read-only-callout" role="status">{t("暂时无法读取钱包资产。可刷新资产，或手动查编号。", "Wallet lookup is unavailable. Refresh assets or check a token ID below.")}</p>}
+      {inventory && !inventory.complete && <p className="read-only-callout text-amber-200" role="status">{t("部分 Test1 暂未核实。可刷新资产重试。", "Some Test1 could not be verified. Refresh assets to try again.")}</p>}
+      {inventory?.balance === 0n && <div className="mt-3 grid gap-3">
+        <Empty>{t("此钱包没有持有 Test1。", "This wallet holds no Test1.")}</Empty>
+        <div className="inline-actions">
+          <a className="button button-secondary" href={TEST1_MARKET} target="_blank" rel="noreferrer">{t("前往 OKX NFT 市场查看 Test1", "View Test1 on OKX NFT Marketplace")} <ArrowUpRight size={15} aria-hidden="true" /></a>
+          <a className="button button-primary" href="?demo=1">{t("免钱包体验评委沙盒", "Try the wallet-free judge sandbox")} <ArrowRight size={15} aria-hidden="true" /></a>
+        </div>
+      </div>}
+      {tokens.length > 0 && <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-slate-300">{t(`可登记 ${available.length} 张 · 已激活 ${active.length} 张`, `${available.length} ready to register · ${active.length} active`)}</p>
+        {available.length >= 2 && <button className="button button-primary" type="button" disabled={!canWrite}
+          onClick={() => void submit(available.map(({ tokenId }) => ({ type: "stake", tokenId })))}>{t(`依次全部登记（${available.length} 张）`, `Register all in order (${available.length})`)}</button>}
+      </div>}
+      {queue && <p className="read-only-callout" role="status">{t(`正在登记 ${queue.index}/${queue.total} · #${queue.tokenId}`, `Registering ${queue.index}/${queue.total} · #${queue.tokenId}`)}</p>}
+      {outstandingOutsideCards && <RegistryProgress transaction={outstanding} onCheck={() => void checkReceipt()} />}
+      {tokens.length > 0 && <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
+        {[...available, ...active].map((token) => {
+          const { tokenId, tier, genesisHashrate } = token;
+          const estimate = tier === null ? undefined : estimatedHashrates[tier];
+          const rate = token.active ? (genesisHashrate === null ? undefined : Number(genesisHashrate) / 10_000) : estimate;
+          const selectedProof = proofStatus?.tokenId === tokenId ? proofStatus.phase : undefined;
+          return <article key={String(tokenId)} data-test1-card={String(tokenId)} className="min-w-0 rounded-xl border border-cyan-400/20 bg-slate-950/50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <button type="button" onClick={() => void verifyCard(tokenId)} className="min-w-0 cursor-pointer text-left hover:text-cyan-200"
+                aria-label={t(`核验 Test1 #${tokenId} 网表`, `Verify Test1 #${tokenId} netlist`)}>
+                <strong className="block text-lg text-white">#{String(tokenId)}</strong>
+                <span className="block text-sm text-slate-300">{tier === null ? "—" : tiers[tier]}</span>
+                <span className="block text-xs text-slate-300">{token.active ? t("链上算力", "On-chain hashrate") : t("预计首日算力", "Estimated day-one hashrate")} · {rate === undefined ? "—" : `${rate.toLocaleString(numberLocale, { maximumFractionDigits: 2 })} H/s`}</span>
+              </button>
+              {!token.active && <button type="button" className="button button-primary" disabled={!canWrite}
+                onClick={() => void submit([{ type: "stake", tokenId }])}>{t("一键登记（零锁仓）", "Register with zero lockup")}</button>}
+              {token.active && <span className="rounded-full bg-emerald-400/10 px-2 py-1 text-xs font-semibold text-emerald-300">{t("已激活", "Active")}</span>}
             </div>
-            {connection && !ownsCandidate && <p className="read-only-callout">{t("请连接当前持有此 Test1 的钱包才能签署。", "Connect the wallet that currently owns this Test1 to sign.")}</p>}
-            {!candidate.active && <button type="button" className="button button-primary" disabled={!canWrite} onClick={() => void submit({ type: "stake", tokenId: candidate.tokenId })}>{t("在主网激活 Test1", "Activate Test1 on mainnet")}</button>}
-            {candidate.active && <form className="live-mpw-form" onSubmit={(event) => { event.preventDefault(); void submit({ type: "mpw", tokenId: candidate.tokenId, open, feeBps }); }}>
-              <label className="check-card"><input type="checkbox" checked={open} onChange={(event) => setOpen(event.target.checked)} disabled={!canWrite} />{t("开放 MPW 槽位", "Open MPW slots")}</label>
-              <label className="field">{t("MPW 费率（基点）", "MPW fee (bps)")}<input type="number" min={1000} max={1500} step={1} value={fee} onChange={(event) => setFee(event.target.value)} disabled={!canWrite} required /></label>
-              <button type="submit" className="button button-primary" disabled={!canWrite || !feeValid}>{t("保存 MPW 设置", "Save MPW configuration")}</button>
-            </form>}
+            {token.active && <details className="mt-2">
+              <summary className="cursor-pointer text-sm text-cyan-300">{t("配置 MPW 招租", "Configure MPW rental")}</summary>
+              <MpwOptions key={`${token.feeBps}:${token.marketOpen}`} token={token} disabled={!canWrite} onSubmit={(action) => void submit([action])} />
+            </details>}
+            {selectedProof && <p className="read-only-callout" role="status">{{
+              loading: t("正在核验 TapeRelay 网表…", "Verifying the TapeRelay netlist…"),
+              verified: t("SHA-256 已核验 · 已更新 GDSII 显微镜", "SHA-256 verified · GDSII microscope updated"),
+              failed: t("网表暂未核验成功，请重试或手动查编号。", "Netlist verification is unavailable. Retry or check the token ID manually."),
+            }[selectedProof]}</p>}
+            {selectedProof === "verified" && <a className="inline-flex items-center gap-1 text-sm text-cyan-300" href="#wallet-netlist-gds">{t("查看 GDSII 显微镜", "View GDSII microscope")} <ArrowRight size={15} aria-hidden="true" /></a>}
+            {progress(tokenId)}
+          </article>;
+        })}
+      </div>}
+    </section>
+    <details className="surface tool-panel">
+      <summary className="cursor-pointer text-sm font-semibold text-cyan-300">{t("查询任意编号（如 #421）", "Check any token ID (e.g. #421)")}</summary>
+      <div className="mt-3">
+        <TapeNetlistProof compact key={account ?? "read-only"} initialTokenId={account ? "" : "421"}
+          title={t("核验 TapeCode-Test1 网表", "Verify a TapeCode-Test1 netlist")}
+          onTokenChange={clearInspection} onTokenSubmit={(tokenId) => void inspect(tokenId)} onVerified={onVerify}
+          disabled={busy}
+          footer={<div className="mt-3">
+            {checking && <p className="read-only-callout" role="status">{t("正在核对链上所有权及登记状态…", "Checking on-chain ownership and registration…")}</p>}
+            {inspectError && <p className="inline-error" role="alert">{t("无法核验该 Test1 的登记状态，请重试。", "Could not verify this Test1 registration. Try again.")}</p>}
+            {candidate && <div className="live-result">
+              <div className="stat-grid three">
+                <Stat label={t("编号", "Token")} value={`#${candidate.tokenId}`} />
+                <Stat label={t("当前持有人", "Current owner")} value={<a href={`${explorer}/address/${candidate.owner}`} target="_blank" rel="noreferrer">{shortAddress(candidate.owner)} <ArrowUpRight size={12} className="inline-block" /></a>} />
+                <Stat label={t("登记状态", "Registration")} value={candidate.active ? t("已激活", "Active") : t("待激活", "Inactive")} />
+              </div>
+              {!candidate.active && <button type="button" className="button button-primary" disabled={!manualCanWrite}
+                onClick={() => void submit([{ type: "stake", tokenId: candidate.tokenId }])}>{t("在主网激活 Test1", "Activate Test1 on mainnet")}</button>}
+              {candidate.active && manualCanWrite && <MpwOptions key={`${candidate.tokenId}:${candidate.feeBps}:${candidate.marketOpen}`} token={candidate} disabled={false} onSubmit={(action) => void submit([action])} />}
+              {progress(candidate.tokenId)}
+            </div>}
+            <p className="read-only-callout"><ShieldCheck size={17} />{t("登记不需要 NFT 授权。", "Registration requires no NFT approval.")}</p>
           </div>}
-          {transaction && <div className={`live-transaction ${transaction.phase === "failed" ? "inline-error" : ""}`} role={transaction.phase === "failed" ? "alert" : "status"}>
-            <p>{transaction.message}</p>
-            {transaction.hash && <a href={`${explorer}/tx/${transaction.hash}`} target="_blank" rel="noreferrer">{t("查看 X Layer 交易", "View X Layer transaction")} <ArrowUpRight size={14} /></a>}
-            {transaction.phase === "submitted" && !transacting && <button className="button button-secondary" type="button" onClick={() => void checkReceipt()}>{t("查询交易回执", "Check transaction receipt")}</button>}
-          </div>}
-          {connection && <p className="read-only-callout">{t("已连接", "Connected")} <strong title={connection.account}>{shortAddress(connection.account)}</strong> · {connection.chainId === xLayer.id ? "X Layer (196)" : connection.chainId ? t(`链 ${connection.chainId}`, `Chain ${connection.chainId}`) : "—"}</p>}
-          <WalletButtons wallet={wallet} live />
-          <p className="read-only-callout"><ShieldCheck size={17} />{t("Test1 留在你的钱包中，登记不需要 NFT 授权。", "Test1 stays in your wallet, and registration requires no NFT approval.")}</p>
-        </div>}
-      />
-    </div>
+        />
+      </div>
+    </details>
     <section className="surface tool-panel">
       <SectionTitle icon={Clock3} title={t("创世与 Test1 登记", "Genesis and Test1 registry")}
         description={t("登记数量随 Registry 记录的所有权变化更新。", "The count updates after the registry records an ownership change.")}
         action={<button className="button button-secondary" type="button" disabled={loading} onClick={() => void refresh()}><RefreshCw size={15} />{t("刷新 X Layer", "Refresh X Layer")}</button>} />
       <div className="stat-grid four">
         <Stat label={t("已登记的 Test1", "Registered Test1 count")} value={snapshot?.registeredCount.toLocaleString(numberLocale) ?? "—"} />
-        <Stat label={t("创世状态", "Genesis state")} value={genesisState} />
+        <Stat label={t("创世状态", "Genesis state")} value={snapshot ? genesisStates[snapshot.genesisState] : t("待核验", "Unverified")} />
         <Stat label={t("创世时间", "Genesis time")} value={snapshot ? formatGenesisTime(snapshot.genesisStartTime) : "—"} />
         <Stat label={t("已核验区块", "Verified at block")} value={snapshot?.blockNumber.toLocaleString(numberLocale) ?? "—"} />
       </div>
       {loading && !snapshot && <p className="read-only-callout" role="status">{t("正在核验主网合约…", "Verifying the configured mainnet contracts…")}</p>}
-      {error && <p className="inline-error" role="alert">{error}</p>}
-    </section>
-    <section className="surface tool-panel">
-      <SectionTitle icon={CircuitBoard} title={t("我的 Test1 登记", "Your Test1 registrations")} />
-      {!connection && <Empty>{t("连接钱包后查询此地址的有效登记。", "Connect a wallet to find its active registrations.")}</Empty>}
-      {connection && historyLoading && !history && <p className="read-only-callout" role="status">{t("正在读取登记历史…", "Reading registration history…")}</p>}
-      {connection && history && !history.active.length && <Empty>{t("已查询区块中没有发现有效登记。", "No verified active registrations in the searched blocks.")}</Empty>}
-      {connection && history?.active.map((token) => <div className="live-board-row" key={String(token.tokenId)}>
-        <div><strong>Test1 #{String(token.tokenId)}</strong><span>{token.marketOpen ? t("MPW 已开放", "MPW open") : t("MPW 已关闭", "MPW closed")} · {token.feeBps} bps</span></div>
-        <button type="button" className="button button-secondary" disabled={pending} onClick={() => { chooseToken(token); document.getElementById("live-test1-activation")?.scrollIntoView(); }}>{t(`管理 Test1 #${token.tokenId}`, `Manage Test1 #${token.tokenId}`)}</button>
-      </div>)}
-      {connection && historyError && <p className="inline-error" role="alert">{historyError}</p>}
-      {connection && history && history.unavailable > 0 && <p className="read-only-callout">{t(`${history.unavailable} 条历史记录未能核验。`, `${history.unavailable} historical token records could not be verified.`)}</p>}
-      {connection && history?.nextBlock !== null && history?.nextBlock !== undefined && <button type="button" className="button button-secondary live-older" disabled={historyLoading || !snapshot} onClick={() => void refreshHistory(true)}>{t("查询更早的登记", "Search earlier registrations")}</button>}
+      {error && <p className="inline-error" role="alert">{t("暂时无法核验主网合约，请刷新 X Layer 重试。", "Mainnet contract verification is temporarily unavailable. Refresh X Layer to retry.")}</p>}
     </section>
     <section className="surface tool-panel">
       <SectionTitle icon={Clock3} title={t("主网开挖", "Mainnet mining")} />
-      <p id="live-mining-gate">{!snapshot ? t("主网开挖状态待核验。", "Mainnet mining status has yet to be verified.") : genesisLive ? t("链上创世已启动。此页开放 Test1 登记与 MPW 配置。", "Genesis is live on-chain. This page supports Test1 registration and MPW settings.") : t("主网开挖未启动。", "Mainnet mining has yet to start.")}</p>
+      <p id="live-mining-gate">{!snapshot ? t("主网开挖状态待核验。", "Mainnet mining status has yet to be verified.") : snapshot.genesisState === "live" ? t("链上创世已启动。此页开放 Test1 登记与 MPW 配置。", "Genesis is live on-chain. This page supports Test1 registration and MPW settings.") : t("主网开挖未启动。", "Mainnet mining has yet to start.")}</p>
       <div className="inline-actions section-actions live-gated-actions">
         <button type="button" className="button button-secondary" aria-describedby="live-mining-gate" disabled>{t("领取挖矿奖励", "Claim mining rewards")}</button>
         <button type="button" className="button button-secondary" aria-describedby="live-mining-gate" disabled>{t("制造芯片", "Fabricate chip")}</button>
