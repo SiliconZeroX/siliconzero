@@ -1,0 +1,40 @@
+# Environment settings and credentials
+.env*
+.npmrc
+keystore/
+keystores/
+*.keystore
+keystore*.json
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+
+# Dependencies and generated output
+node_modules/
+contracts/lib/
+.next/
+out/
+cache/
+.cache/
+dist/
+build/
+coverage/
+.turbo/
+.vercel/
+broadcast/
+artifacts/
+output/
+*.tsbuildinfo
+next-env.d.ts
+
+# Local tooling and editor files
+.tools/
+.DS_Store
+Thumbs.db
+*.swp
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*

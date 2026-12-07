@@ -1,0 +1,54 @@
+.figure {
+  min-width: 0;
+  margin: 0;
+}
+
+.plot {
+  background: radial-gradient(ellipse at 40% 80%, #10344855, transparent 72%), #0b1523;
+  border: 1px solid #678bab2e;
+  border-radius: 8px;
+}
+
+.caption {
+  display: grid;
+  gap: 5px;
+  padding: 6px 0 1px;
+  color: var(--muted);
+  font: 400 10px/1.45 var(--mono);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 13px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend i {
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--marker, #70bfdc);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--marker, #70bfdc) 38%, transparent);
+}
+
+.legend .frontier {
+  width: 13px;
+  height: 2px;
+  border: 0;
+  border-radius: 2px;
+  background: #50e4fa;
+}
+
+.benchmark { --marker: #70bfdc; }
+.baseline { --marker: #c1d0f5; }
+.submission { --marker: #9bfbd2; }
+.superseded { --marker: #a2abc1; }
