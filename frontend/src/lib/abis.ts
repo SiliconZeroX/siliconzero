@@ -5,6 +5,7 @@ export const tapeCodeTest1Abi = parseAbi([
   "function symbol() view returns (string)",
   "function balanceOf(address owner) view returns (uint256)",
   "function ownerOf(uint256 tokenId) view returns (address)",
+  "function tokenOfOwnerByIndex(address owner, uint256 index) view returns (uint256)",
   "function tokenURI(uint256 tokenId) view returns (string)",
 ]);
 
@@ -12,15 +13,17 @@ export const test1RegistryAbi = parseAbi([
   "function activeHolder(uint256 tokenId) view returns (address)",
   "function collection() view returns (address)",
   "function deploymentBlock() view returns (uint256)",
+  "function genesisHashrate(uint256 tokenId) view returns (uint256)",
   "function miningPool() view returns (address)",
   "function mpwInfo(uint256 tokenId) view returns (address holder, uint8 slots, uint16 yieldBps, uint16 feeBps, bool open)",
   "function registeredCount() view returns (uint256)",
   "function registrations(uint256 tokenId) view returns (address holder, uint64 lastFreeIrisAt, uint32 version, uint16 scoreBps, uint16 feeBps, uint8 tier, bool marketOpen)",
   "function softStake(uint256 tokenId)",
   "function setMpwConfig(uint256 tokenId, bool open, uint16 feeBps)",
+  "function tierOf(uint256 tokenId) view returns (uint8)",
 ]);
 
-export const test1RegisteredEvent = parseAbiItem("event Registered(uint256 indexed tokenId, address indexed holder, uint8 tier, uint16 scoreBps)");
+export const test1TransferEvent = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 indexed tokenId)");
 export const test1MarketConfiguredEvent = parseAbiItem("event MarketConfigured(uint256 indexed tokenId, bool open, uint16 feeBps)");
 
 export const genesisClockAbi = parseAbi([

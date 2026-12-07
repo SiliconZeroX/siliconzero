@@ -1,9 +1,11 @@
-import { createPublicClient, http, parseAbi } from "viem";
+import { type Address, createPublicClient, http, parseAbi } from "viem";
 import { xLayer } from "viem/chains";
 
 export const TEST1_COLLECTION = "0x0e91460d6823c711643e650a9a4c0cc21de41614" as const;
 const MAX_NETLIST_BYTES = 49_152;
 const MAX_METADATA_BYTES = 64_000;
+const NETLIST_CACHE_TTL_MS = 5 * 60 * 1_000;
+const NETLIST_CACHE_PREFIX = `siliconzero-test1-netlist-v1:${xLayer.id}:${TEST1_COLLECTION}:`;
 const nftAbi = parseAbi([
   "function ownerOf(uint256 tokenId) view returns (address)",
   "function tokenURI(uint256 tokenId) view returns (string)",
@@ -22,7 +24,7 @@ export interface TapeNetlist {
 
 export interface NetlistProof {
   tokenId: string;
-  owner: string;
+  owner: Address;
   block: string;
   metadataUrl: string;
   netlistUrl: string;
@@ -107,13 +109,16 @@ export function evaluateTapeBeat(netlist: TapeNetlist, input: Uint8Array, state 
 
 const client = createPublicClient({ chain: xLayer, transport: http("https://rpc.xlayer.tech", { timeout: 8_000, retryCount: 1 }) });
 
-async function readTapeRelay(url: string, limit: number, signal?: AbortSignal) {
+function tapeRelayEndpoint(url: string) {
   const endpoint = new URL(url);
   const hosts = ["nft.taperelay.com", "relay1.taperelay.com", "relay2.taperelay.com", "relay3.taperelay.com"];
   if (endpoint.protocol !== "https:" || !hosts.includes(endpoint.hostname) || endpoint.port || endpoint.username || endpoint.password) {
     throw new Error("The token references an unsupported content host.");
   }
+  return endpoint;
+}
 
+async function readTapeRelay(endpoint: URL, limit: number, signal?: AbortSignal) {
   const timeout = AbortSignal.timeout(8_000);
   const response = await fetch(endpoint, {
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
@@ -143,14 +148,46 @@ export function hexBytes(bytes: Uint8Array) {
   return `0x${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
+async function digestNetlist(bytes: Uint8Array<ArrayBuffer>) {
+  return hexBytes(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+}
+
+async function readCachedNetlist(key: string, expectedHash: string, byteLength: number) {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw || raw.length > MAX_NETLIST_BYTES * 2 + 256) return;
+    const record = JSON.parse(raw) as { storedAt?: number; sha256?: string; hex?: string } | null;
+    const now = Date.now();
+    if (record?.storedAt === undefined || !Number.isSafeInteger(record.storedAt) || record.storedAt > now ||
+        now - record.storedAt >= NETLIST_CACHE_TTL_MS || record.sha256 !== expectedHash ||
+        typeof record.hex !== "string" || record.hex.length !== byteLength * 2 || !/^[0-9a-f]+$/.test(record.hex)) return;
+    const bytes = new Uint8Array(byteLength);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Number.parseInt(record.hex.slice(i * 2, i * 2 + 2), 16);
+    if (await digestNetlist(bytes) === expectedHash) return bytes;
+  } catch {
+    // Storage may be disabled, corrupted, or unavailable. Use the verified network path.
+  }
+}
+
+function cacheVerifiedNetlist(key: string, bytes: Uint8Array, sha256: string) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify({ storedAt: Date.now(), sha256, hex: hexBytes(bytes).slice(2) }));
+  } catch {
+    // A quota or storage error does not affect the verified result.
+  }
+}
+
 export async function readTest1Netlist(tokenId: bigint, signal?: AbortSignal): Promise<NetlistProof> {
+  signal?.throwIfAborted();
   const blockNumber = await client.getBlockNumber({ cacheTime: 0 });
   const params = { address: TEST1_COLLECTION, abi: nftAbi, args: [tokenId] as const, blockNumber };
   const [owner, metadataUrl] = await Promise.all([
     client.readContract({ ...params, functionName: "ownerOf" }),
     client.readContract({ ...params, functionName: "tokenURI" }),
   ]);
-  const metadataBytes = await readTapeRelay(metadataUrl, MAX_METADATA_BYTES, signal);
+  const metadataBytes = await readTapeRelay(tapeRelayEndpoint(metadataUrl), MAX_METADATA_BYTES, signal);
   const tap = (JSON.parse(new TextDecoder().decode(metadataBytes)) as { tap?: {
     id?: string;
     state?: string;
@@ -165,13 +202,21 @@ export async function readTest1Netlist(tokenId: bigint, signal?: AbortSignal): P
   }
 
   const netlistUrl = entry.uris[0];
-  const bytes = await readTapeRelay(netlistUrl, MAX_NETLIST_BYTES, signal);
-  const digest = hexBytes(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
-  if (digest !== entry.sha256 || bytes.length !== entry.bytes) throw new Error("Netlist bytes do not match the metadata commitment.");
+  const netlistEndpoint = tapeRelayEndpoint(netlistUrl);
+  const cacheKey = `${NETLIST_CACHE_PREFIX}${tokenId}`;
+  // Refresh owner and metadata first, then recheck any cached bytes against the latest commitment.
+  const cached = await readCachedNetlist(cacheKey, entry.sha256, entry.bytes!);
+  signal?.throwIfAborted();
+  const bytes = cached ?? await readTapeRelay(netlistEndpoint, MAX_NETLIST_BYTES, signal);
+  if (!cached && (bytes.length !== entry.bytes || await digestNetlist(bytes) !== entry.sha256)) {
+    throw new Error("Netlist bytes do not match the metadata commitment.");
+  }
   const netlist = decodeTapeNetlist(bytes);
   if (netlist.nIn !== entry.nIn || netlist.nOut !== entry.nOut || netlist.nand !== entry.nand || netlist.latch !== entry.latch) {
     throw new Error("Decoded netlist metrics disagree with TapeCode metadata.");
   }
+  signal?.throwIfAborted();
+  if (!cached) cacheVerifiedNetlist(cacheKey, bytes, entry.sha256);
 
-  return { tokenId: tokenId.toString(), owner, block: blockNumber.toString(), metadataUrl, netlistUrl, sha256: digest, byteLength: bytes.length, netlist };
+  return { tokenId: tokenId.toString(), owner, block: blockNumber.toString(), metadataUrl, netlistUrl, sha256: entry.sha256, byteLength: bytes.length, netlist };
 }

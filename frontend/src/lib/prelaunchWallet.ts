@@ -47,7 +47,7 @@ export function walletAnnouncement(event: Event) {
   return kind ? { kind, provider: provider as WalletProvider } : null;
 }
 
-function hasErrorCode(error: unknown, code: number, depth = 0): boolean {
+export function hasErrorCode(error: unknown, code: number, depth = 0): boolean {
   if (!error || typeof error !== "object" || depth >= 5) return false;
   const fault = error as { code?: number; cause?: unknown; data?: { originalError?: unknown } };
   return fault.code === code || hasErrorCode(fault.cause, code, depth + 1) || hasErrorCode(fault.data?.originalError, code, depth + 1);
