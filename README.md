@@ -21,6 +21,8 @@ SiliconZero verifies TapeCode-Test1 circuits on X Layer and turns measured gate 
 
 **Mainnet status.** The Pre-Launch Registry and its score adapter are live. Test1 holders can soft-register their boards and set MPW rental terms. SIL issuance and mainnet fabrication are planned. The sandbox simulates those workflows and uses live X Layer reads for Test1 verification.
 
+During pre-activation, `PreLaunchNetlistScore` is bound immutably to the Registry and returns a fixed 1.0× score (`10_000 bps`), so no administrator can alter the score. Differentiated netlist scoring and funding pools are planned for v1.1.
+
 ## Architecture & Protocol Highlights
 
 - **TAP-721 soft-staking.** The Registry checks current ERC-721 ownership, records activation weight and lets holders set MPW terms. The Test1 NFT stays in its owner's wallet with zero lockup. The pre-launch adapter supplies a neutral registration score.
@@ -67,7 +69,7 @@ npm run build
 npm run dev
 ```
 
-Open `http://localhost:3000/?demo=1` to try the sandbox locally. For a mainnet-configured local build, copy [`frontend/env.example`](frontend/env.example) to `frontend/.env.local` and enter the public Registry address and creation block shown above. The static production build is in `frontend/out/`.
+Open `http://localhost:3000/?demo=1` to try the sandbox locally. For a mainnet-configured local build, copy [`frontend/env.example`](frontend/env.example) to `frontend/.env.local` to use the public Registry address and creation block shown above. The static production build is in `frontend/out/`.
 
 **Verified test counts.** Foundry: 48 tests across 10 suites, including invariants. Frontend: 40 tests. The frontend also passes lint and static production build checks.
 
