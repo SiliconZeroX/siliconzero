@@ -1,14 +1,17 @@
 "use client";
 
-import { CircuitBoard, FlaskConical, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowUpRight, CircuitBoard, FlaskConical, RefreshCw } from "lucide-react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { liveDeploymentConfigured } from "@/config/prelaunch";
 import { useLocale } from "@/lib/locale";
-import { type LiveMpwListing, type LiveMpwMarketCursor, type LiveMpwMarketPage, readLiveMpwMarketPage } from "@/lib/liveMpwMarket";
+import { type LiveMpwListing, type LiveMpwMarketSnapshot, readLiveMpwMarket } from "@/lib/liveMpwMarket";
+import { parseTest1TokenId } from "@/lib/prelaunchClient";
 import { TIERS } from "@/lib/protocolMath";
 import { mpwRentHref } from "@/lib/workbenchRoute";
-import { MpwListingCards, type MpwListingSummary } from "./MpwListingCards";
-import { Empty, SectionTitle } from "./ui";
+import { formatMpwBoardId, type MpwListingSummary } from "./MpwListingCards";
+import { Empty, fmt, SectionTitle, Stat } from "./ui";
+
+const VISIBLE_LISTINGS = 16;
 
 export function liveMpwListingSummary(listing: LiveMpwListing): MpwListingSummary {
   const yieldBonus = listing.yieldBps / 100;
@@ -24,41 +27,52 @@ export function liveMpwListingSummary(listing: LiveMpwListing): MpwListingSummar
 }
 
 export function LiveMpwMarketView({ blockNumber }: { blockNumber?: bigint }) {
-  const { t } = useLocale();
-  const [market, setMarket] = useState<LiveMpwMarketPage>();
+  const { locale, t } = useLocale();
+  const [market, setMarket] = useState<LiveMpwMarketSnapshot>();
   const [loading, setLoading] = useState(liveDeploymentConfigured);
   const [error, setError] = useState(false);
-  const revision = useRef(0);
-  const invalidate = useCallback(() => { ++revision.current; }, []);
+  const [visibleCount, setVisibleCount] = useState(VISIBLE_LISTINGS);
+  const [manualId, setManualId] = useState("");
+  const [manualError, setManualError] = useState(false);
+  const request = useRef<AbortController>(null);
 
-  const load = useCallback(async (cursor?: LiveMpwMarketCursor) => {
-    const serial = ++revision.current;
+  const load = useCallback(async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     setLoading(true);
     setError(false);
     try {
-      const page = await readLiveMpwMarketPage(cursor);
-      if (serial !== revision.current) return;
-      setMarket((previous) => {
-        if (cursor === undefined || !previous) return page;
-        const byToken = new Map(previous.listings.map((listing) => [listing.tokenId, listing]));
-        for (const listing of page.listings) byToken.set(listing.tokenId, listing);
-        return { ...page, listings: [...byToken.values()] };
-      });
+      const snapshot = await readLiveMpwMarket(controller.signal);
+      if (!controller.signal.aborted) {
+        setMarket(snapshot);
+        setVisibleCount(VISIBLE_LISTINGS);
+      }
     } catch {
-      if (serial === revision.current) setError(true);
+      if (!controller.signal.aborted) setError(true);
     } finally {
-      if (serial === revision.current) setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     if (!liveDeploymentConfigured) return;
     void load();
-    return invalidate;
-  }, [load, invalidate]);
+    return () => request.current?.abort();
+  }, [load]);
 
-  const listed = market?.listings.map(liveMpwListingSummary) ?? [];
+  function inspectListing(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    try {
+      window.location.hash = mpwRentHref(String(parseTest1TokenId(manualId.trim().replace(/^#/, ""))));
+    } catch {
+      setManualError(true);
+    }
+  }
+
+  const listed = market?.listings.slice(0, visibleCount).map(liveMpwListingSummary) ?? [];
   const scannedBlock = market?.blockNumber ?? blockNumber;
+  const numberLocale = locale === "zh" ? "zh-CN" : "en-US";
   return <section className="surface tool-panel" aria-busy={loading}>
     <SectionTitle icon={CircuitBoard} title={t("主网 MPW 母板挂牌", "Mainnet MPW motherboard listings")} description={t("核验公开外租的 Test1 母板及当前条款。", "Verify Test1 motherboards listed for rent and inspect their terms.")} action={liveDeploymentConfigured ? <button type="button" className="button button-secondary" disabled={loading} onClick={() => void load()}><RefreshCw size={15} aria-hidden="true" />{t("刷新挂牌", "Refresh listings")}</button> : undefined} />
     {!liveDeploymentConfigured && <>
@@ -66,16 +80,45 @@ export function LiveMpwMarketView({ blockNumber }: { blockNumber?: bigint }) {
       <div className="inline-actions mt-3"><a className="button button-primary" href="?demo=1#mpw"><FlaskConical size={15} aria-hidden="true" />{t("体验评委沙盒", "Open Judge Sandbox")}</a></div>
     </>}
     {liveDeploymentConfigured && <>
-      {loading && !market && <p className="quiet" role="status">{t("正在核验 X Layer 上的 MPW 挂牌…", "Verifying MPW listings on X Layer…")}</p>}
+      <div className="inline-actions section-actions">
+        <a className="button button-secondary" href="#live-test1-activation">{t("设置母板外租", "Configure motherboard rentals")}</a>
+        <a className="button button-secondary" href="#ip">{t("IP 授权状态", "IP licensing status")}</a>
+      </div>
+      <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={inspectListing}>
+        <label className="field max-w-xs flex-1">{t("按 Test1 编号查看挂牌", "Look up a listing by Test1 ID")}
+          <input value={manualId} onChange={(event) => { setManualId(event.target.value); setManualError(false); }} inputMode="numeric" maxLength={79} placeholder="#421" required />
+        </label>
+        <button className="button button-secondary" type="submit">{t("核验挂牌", "Check listing")}</button>
+      </form>
+      {manualError && <p className="inline-error" role="alert">{t("请输入有效的 Test1 编号。", "Enter a valid Test1 token ID.")}</p>}
+      {loading && <p className="quiet mt-3" role="status">{t("正在核验 X Layer 上的 MPW 挂牌…", "Verifying MPW listings on X Layer…")}</p>}
       {error && <p role="alert" className="inline-error">{t("X Layer 挂牌读取失败，请重试。", "Unable to read X Layer listings. Please try again.")}</p>}
       {market && <>
-        <p className="mpw-live-source quiet">{t("X Layer 最近核验区块", "Latest X Layer verification block")} {scannedBlock?.toLocaleString("en-US")}{market.occupancy !== "verified" && t(" · 槽位占用待流片引擎核验", " · slot availability pending fab engine verification")}</p>
-        {listed.length > 0 && <MpwListingCards listings={listed} rentHref={mpwRentHref} />}
-        {!loading && !error && listed.length === 0 && (market.nextCursor === null ? <>
-          <Empty>{t("成为首批开启 MPW 外租的创世房东", "Become one of the first Genesis landlords to open MPW slots")}</Empty>
-          <div className="inline-actions mt-3"><a className="button button-primary" href="#xlayer">{t("设置母板外租", "Configure motherboard rentals")}</a></div>
-        </> : <Empty>{t("本次扫描区间尚无已核验挂牌。", "No verified listings in the current block range.")}</Empty>)}
-        {market.nextCursor !== null && <div className="inline-actions mt-3"><button type="button" className="button button-secondary" disabled={loading} onClick={() => { if (market.nextCursor !== null) void load(market.nextCursor); }}>{t("载入更早挂牌", "Load earlier listings")}</button></div>}
+        <p className="mpw-live-source quiet">{t("X Layer 核验区块", "Verified at X Layer block")} {scannedBlock?.toLocaleString(numberLocale)} · {t("登记母板", "Registered boards")} {market.registeredCount.toLocaleString(numberLocale)}</p>
+        {market.occupancy !== "verified" && <p className="read-only-callout">{market.occupancy === "unconfigured"
+          ? t("流片引擎待接入。当前可发布和查看外租条款。", "The fabrication engine is pending connection. You can publish and inspect rental terms now.")
+          : t("暂时无法核验槽位占用。可继续查看已核验的外租条款。", "Slot occupancy is unavailable. You can still inspect verified rental terms.")}</p>}
+        {!market.complete && <p className="read-only-callout" role="status">{t("本次只核实了部分链上状态。可刷新，或按 Test1 编号单独核验。", "Only part of the on-chain state could be verified. Refresh or look up a specific Test1 ID.")}</p>}
+        {listed.length > 0 && <div className="mpw-listings-grid">
+          {listed.map((listing) => <article className="inner-card mpw-listing-card" key={listing.tokenId}>
+            <div className="card-heading mpw-listing-head">
+              <span className="mpw-listing-emblem" aria-hidden="true"><CircuitBoard size={20} /></span>
+              <div className="mpw-listing-title"><h3>TapeCode-Test1 {formatMpwBoardId(listing.tokenId)}</h3></div>
+              <span className="mode-tag">{t("已核验挂牌", "Verified listing")}</span>
+            </div>
+            <div className="stat-grid two mpw-listing-stats">
+              <Stat label={t("等级", "Tier")} value={listing.tierLabel} />
+              <Stat label={t("槽位", "Slots")} value={listing.remainingSlots === null ? t(`共 ${listing.slots} 个 · 占用待核验`, `${listing.slots} total · occupancy unverified`) : `${listing.remainingSlots} / ${listing.slots}`} />
+              <Stat label={t("良率增益", "Yield bonus")} value={`+${fmt(listing.yieldBonus)}%`} />
+              <Stat label={t("房东抽成", "Landlord share")} value={`${fmt(listing.feeBps / 100)}%`} />
+            </div>
+            <a className="button button-secondary mpw-listing-action" href={mpwRentHref(listing.tokenId)}>{t("查看流片条款", "Preview fabrication terms")} <ArrowUpRight size={15} aria-hidden="true" /></a>
+          </article>)}
+        </div>}
+        {!loading && !error && market.complete && listed.length === 0 && <Empty>{t("当前没有开放外租的 Test1 母板。", "No Test1 motherboards are open for rent at this block.")}</Empty>}
+        {market.listings.length > visibleCount && <div className="inline-actions mt-3">
+          <button type="button" className="button button-secondary" onClick={() => setVisibleCount((previous) => previous + VISIBLE_LISTINGS)}>{t("显示更多挂牌", "Show more listings")}</button>
+        </div>}
       </>}
     </>}
   </section>;

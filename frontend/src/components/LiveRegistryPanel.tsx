@@ -1,5 +1,5 @@
-import { ArrowRight, ArrowUpRight, CircuitBoard, Clock3, RefreshCw, ShieldCheck, Wallet } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowRight, ArrowUpRight, Binary, CircuitBoard, Clock3, RefreshCw, ShieldCheck, Wallet } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { type Hash, isAddressEqual } from "viem";
 import { xLayer } from "@/config/chains";
 import { useLocale } from "@/lib/locale";
@@ -141,12 +141,12 @@ function RegistryProgress({ transaction, onCheck }: { transaction: Transaction; 
   </div>;
 }
 
-export function LiveRegistryPanel({ wallet, registry, onVerify, onActivate, onWalletProof }: {
+export function LiveRegistryPanel({ wallet, registry, onVerifiedProof, onWalletProof, render }: {
   wallet: WalletSession;
   registry: ReturnType<typeof useRegistrySnapshot>;
-  onVerify?: () => void;
-  onActivate?: () => void;
+  onVerifiedProof: (proof: NetlistProof) => void;
   onWalletProof?: (proof: NetlistProof | undefined) => void;
+  render: (panels: { assets: ReactNode; verification: ReactNode; network: ReactNode }) => ReactNode;
 }) {
   const { locale, t } = useLocale();
   const { connection, current: walletCurrent } = wallet;
@@ -242,7 +242,6 @@ export function LiveRegistryPanel({ wallet, registry, onVerify, onActivate, onWa
       if (controller.signal.aborted || !sameWallet(wallet.current.current, connection)) return;
       if (!isAddressEqual(proof.owner, connection.account)) throw new Error("Ownership changed.");
       onWalletProof?.(proof);
-      onVerify?.();
       setProofStatus({ tokenId, phase: "verified" });
     } catch {
       if (!controller.signal.aborted) setProofStatus({ tokenId, phase: "failed" });
@@ -272,7 +271,6 @@ export function LiveRegistryPanel({ wallet, registry, onVerify, onActivate, onWa
     }
 
     putTransaction({ ...tx, hash, phase: "confirmed", waitingForReceipt: false });
-    if (tx.action.type === "stake") onActivate?.();
     const latest = await refresh();
     try {
       const block = latest && latest.blockNumber > receipt.blockNumber ? latest.blockNumber : receipt.blockNumber;
@@ -341,14 +339,12 @@ export function LiveRegistryPanel({ wallet, registry, onVerify, onActivate, onWa
   const outstanding = Object.values(transactions).find((tx) => tx.phase === "submitted");
   const outstandingOutsideCards = outstanding && (outstanding.account !== account || !tokens.some(({ tokenId }) => outstanding.action.tokenId === tokenId));
 
-  return <>
-    <section id="live-test1-activation" className="surface tool-panel proof-panel proof-anchor">
+  const assets = <section id="live-test1-activation" className="surface tool-panel proof-panel proof-anchor">
       <SectionTitle icon={CircuitBoard} title={t("我的 Test1 资产", "Your Test1 assets")}
         description={t("连接钱包自动查找持仓。登记只需签署 X Layer 交易，Test1 始终留在你的钱包里。", "Connect to find your Test1. Register on X Layer while keeping your NFTs in your wallet.")}
         action={account && inventoryLookup && <button className="button button-secondary" type="button" disabled={busy || inventoryLookup.loading}
           onClick={() => { forceLookup.current = true; setLookupRevision((current) => current + 1); }}><RefreshCw size={15} aria-hidden="true" />{t("刷新资产", "Refresh assets")}</button>} />
       <div className="mt-3"><WalletButtons wallet={wallet} live /></div>
-      {!account && <a className="button button-secondary mt-3" href="?demo=1">{t("免钱包体验评委沙盒", "Try the wallet-free judge sandbox")} <ArrowRight size={15} aria-hidden="true" /></a>}
       {account && (inventoryLookup?.loading || (!inventoryLookup && !error)) && <p className="read-only-callout" role="status">{t("正在从 X Layer 查找钱包里的 Test1…", "Finding your Test1 on X Layer…")}</p>}
       {account && !inventory && !inventoryLookup?.loading && (inventoryLookup || error) && <p className="read-only-callout" role="status">{t("暂时无法读取钱包资产。可刷新资产，或手动查编号。", "Wallet lookup is unavailable. Refresh assets or check a token ID below.")}</p>}
       {inventory && !inventory.complete && <p className="read-only-callout text-amber-200" role="status">{t("部分 Test1 暂未核实。可刷新资产重试。", "Some Test1 could not be verified. Refresh assets to try again.")}</p>}
@@ -398,13 +394,17 @@ export function LiveRegistryPanel({ wallet, registry, onVerify, onActivate, onWa
           </article>;
         })}
       </div>}
-    </section>
-    <details className="surface tool-panel">
+    </section>;
+
+  const verification = <section className="surface tool-panel proof-panel">
+    <SectionTitle icon={Binary} title={t("TapeCode 网表实时核验", "Live TapeCode netlist verification")}
+      description={t("从 X Layer 读取持有人，对照 SHA-256 核验 TapeRelay 网表，结果同步至下方显微镜。", "Read the owner from X Layer and check the TapeRelay netlist against its SHA-256 commitment. The verified design updates the microscope.")} />
+    <details className="mt-3">
       <summary className="cursor-pointer text-sm font-semibold text-cyan-300">{t("查询任意编号（如 #421）", "Check any token ID (e.g. #421)")}</summary>
       <div className="mt-3">
         <TapeNetlistProof compact key={account ?? "read-only"} initialTokenId={account ? "" : "421"}
           title={t("核验 TapeCode-Test1 网表", "Verify a TapeCode-Test1 netlist")}
-          onTokenChange={clearInspection} onTokenSubmit={(tokenId) => void inspect(tokenId)} onVerified={onVerify}
+          onTokenChange={clearInspection} onTokenSubmit={(tokenId) => void inspect(tokenId)} onVerified={onVerifiedProof}
           disabled={busy}
           footer={<div className="mt-3">
             {checking && <p className="read-only-callout" role="status">{t("正在核对链上所有权及登记状态…", "Checking on-chain ownership and registration…")}</p>}
@@ -425,7 +425,9 @@ export function LiveRegistryPanel({ wallet, registry, onVerify, onActivate, onWa
         />
       </div>
     </details>
-    <section className="surface tool-panel">
+  </section>;
+
+  const network = <section className="surface tool-panel">
       <SectionTitle icon={Clock3} title={t("创世与 Test1 登记", "Genesis and Test1 registry")}
         description={t("登记数量随 Registry 记录的所有权变化更新。", "The count updates after the registry records an ownership change.")}
         action={<button className="button button-secondary" type="button" disabled={loading} onClick={() => void refresh()}><RefreshCw size={15} />{t("刷新 X Layer", "Refresh X Layer")}</button>} />
@@ -437,14 +439,7 @@ export function LiveRegistryPanel({ wallet, registry, onVerify, onActivate, onWa
       </div>
       {loading && !snapshot && <p className="read-only-callout" role="status">{t("正在核验主网合约…", "Verifying the configured mainnet contracts…")}</p>}
       {error && <p className="inline-error" role="alert">{t("暂时无法核验主网合约，请刷新 X Layer 重试。", "Mainnet contract verification is temporarily unavailable. Refresh X Layer to retry.")}</p>}
-    </section>
-    <section className="surface tool-panel">
-      <SectionTitle icon={Clock3} title={t("主网开挖", "Mainnet mining")} />
-      <p id="live-mining-gate">{!snapshot ? t("主网开挖状态待核验。", "Mainnet mining status has yet to be verified.") : snapshot.genesisState === "live" ? t("链上创世已启动。此页开放 Test1 登记与 MPW 配置。", "Genesis is live on-chain. This page supports Test1 registration and MPW settings.") : t("主网开挖未启动。", "Mainnet mining has yet to start.")}</p>
-      <div className="inline-actions section-actions live-gated-actions">
-        <button type="button" className="button button-secondary" aria-describedby="live-mining-gate" disabled>{t("领取挖矿奖励", "Claim mining rewards")}</button>
-        <button type="button" className="button button-secondary" aria-describedby="live-mining-gate" disabled>{t("制造芯片", "Fabricate chip")}</button>
-      </div>
-    </section>
-  </>;
+    </section>;
+
+  return render({ assets, verification, network });
 }

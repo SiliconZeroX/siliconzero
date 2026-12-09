@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, ArrowUpRight, CircuitBoard, Search, ShieldCheck, Wallet } from "lucide-react";
+import { ArrowRight, ArrowUpRight, CircuitBoard, Search, ShieldCheck, Wallet } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Address } from "viem";
 import { xLayer, xLayerClient as client, TCT1_ADDRESS } from "@/config/chains";
@@ -11,9 +11,11 @@ import { parseTest1TokenId } from "@/lib/prelaunchClient";
 import { transactionMessage } from "@/lib/prelaunchWallet";
 import type { NetlistProof } from "@/lib/tapeNetlist";
 import { GdsMicroscopeCanvas } from "./GdsMicroscopeCanvas";
+import type { ActivationSource } from "./LaunchBanner";
 import { LiveRegistryPanel, WalletButtons, type useRegistrySnapshot } from "./LiveRegistryPanel";
+import { MainnetOverview } from "./MainnetOverview";
 import { TapeNetlistProof } from "./TapeNetlistProof";
-import { usePrelaunchWallet } from "./usePrelaunchWallet";
+import type { usePrelaunchWallet } from "./usePrelaunchWallet";
 import { SectionTitle, shortAddress, Stat } from "./ui";
 
 type OwnerProof = { owner: Address; blockNumber: bigint; tokenId: bigint; name: string; symbol: string };
@@ -88,36 +90,39 @@ function ReadOnlyWallet({ wallet }: { wallet: ReturnType<typeof usePrelaunchWall
   </section>;
 }
 
-export function XLayerView({ registry, onVerify, onActivate }: {
+export function XLayerView({ registry, source, wallet, proof, onWalletProof, onVerifiedProof }: {
   registry: ReturnType<typeof useRegistrySnapshot>;
-  onVerify?: () => void;
-  onActivate?: () => void;
+  source: ActivationSource;
+  wallet: ReturnType<typeof usePrelaunchWallet>;
+  proof?: NetlistProof;
+  onWalletProof: (proof: NetlistProof | undefined) => void;
+  onVerifiedProof: (proof: NetlistProof) => void;
 }) {
   const { t } = useLocale();
-  const wallet = usePrelaunchWallet(false);
-  const [walletProof, setWalletProof] = useState<NetlistProof>();
-  const activeProof = walletProof && wallet.connection?.account.toLowerCase() === walletProof.owner.toLowerCase()
-    ? walletProof
-    : undefined;
+  const microscope = <div className="proof-anchor min-w-0" id="wallet-netlist-gds">
+    <GdsMicroscopeCanvas proof={proof && { tokenId: proof.tokenId, nand: proof.netlist.nand, depth: proof.netlist.depth }} />
+    {proof && <a className="button button-secondary mt-3" href="#litho">
+      {t("用此网表测算流片用料", "Size fabrication materials for this design")} <ArrowRight size={15} aria-hidden="true" />
+    </a>}
+  </div>;
 
-  return <div className="view-stack">
-    <section className="page-heading">
-      <div><span className="mode-tag live-tag"><i className="status-dot" />{t("X Layer 主网 · 196", "X Layer mainnet · 196")}</span><h1>{liveDeploymentConfigured ? t("主网预激活", "Mainnet pre-activation") : t("主网只读核验", "Read-only Test1 verification")}</h1></div>
-      <a className="button button-secondary" href="?demo=1"><ArrowLeft size={16} />{t("打开评委沙盒", "Open judge sandbox")}</a>
-    </section>
-    {liveDeployment && <div className="live-address">
+  const registryLink = liveDeployment && <div className="live-address">
       <span>{t("Test1 Registry 合约", "Test1 Registry contract")}</span>
       <a id="configured-registry-address" href={`${explorer}/address/${liveDeployment.registry}`} title={liveDeployment.registry} target="_blank" rel="noreferrer">
         {liveDeployment.registry} <ArrowUpRight size={14} aria-hidden="true" />
       </a>
-    </div>}
-    {liveDeploymentConfigured ? <LiveRegistryPanel wallet={wallet} registry={registry} onVerify={onVerify} onActivate={onActivate} onWalletProof={setWalletProof} />
-      : <>
-        <TapeNetlistProof compact onVerified={onVerify} footer={<p className="read-only-callout">{t("主网 Registry 尚未配置。此页可核验 Test1，沙盒可试用激活流程。", "The mainnet registry is unconfigured. Verify Test1 here and try activation in the sandbox.")}</p>} />
-        <div className="two-column"><Test1OwnershipLookup /><ReadOnlyWallet wallet={wallet} /></div>
-      </>}
-    {activeProof && <div className="proof-anchor" id="wallet-netlist-gds" tabIndex={-1}>
-      <GdsMicroscopeCanvas proof={{ tokenId: activeProof.tokenId, nand: activeProof.netlist.nand, depth: activeProof.netlist.depth }} />
-    </div>}
-  </div>;
+    </div>;
+
+  if (!liveDeploymentConfigured) return <MainnetOverview source={source} microscope={microscope}
+    verification={<TapeNetlistProof compact onVerified={onVerifiedProof} />}>
+    <div id="live-test1-activation" className="view-stack proof-anchor"><Test1OwnershipLookup /><ReadOnlyWallet wallet={wallet} /></div>
+  </MainnetOverview>;
+
+  return <LiveRegistryPanel wallet={wallet} registry={registry} onVerifiedProof={onVerifiedProof} onWalletProof={onWalletProof}
+    render={({ assets, verification, network }) => <>
+      <MainnetOverview snapshot={registry.snapshot} source={source} verification={verification} microscope={microscope}>
+        {assets}
+      </MainnetOverview>
+      <div className="view-stack mt-4">{registryLink}{network}</div>
+    </>} />;
 }

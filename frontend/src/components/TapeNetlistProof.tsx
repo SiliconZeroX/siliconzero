@@ -111,7 +111,7 @@ export function TapeNetlistProof({
   return <section className={`surface tool-panel ${compact ? "proof-panel" : ""}`} aria-labelledby={titleId}>
     <div id={titleId}><SectionTitle icon={Binary}
       title={title ?? t("核验 TapeCode 网表", "Verify a TapeCode netlist")}
-      description={description ?? t("从 X Layer 读取 Test1，并用链上 SHA-256 核验 TapeRelay 网表。", "Read Test1 on X Layer and check the TapeRelay netlist against its on-chain SHA-256.")}
+      description={description ?? t("从 X Layer 读取 Test1，并用其链上 URI 指向的 TapeRelay 元数据核验网表 SHA-256。", "Read Test1 on X Layer and verify the netlist against the SHA-256 in its linked TapeRelay metadata.")}
     /></div>
     {compact && <span className="mode-tag test1-design-range mt-3" title={t("协议设计区间，按网表分数与主板档位计算。", "Protocol design range based on netlist score and motherboard tier.")}>
       {t("首日设计算力", "Day-one design hashrate")} · {designHashrate}

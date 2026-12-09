@@ -12,11 +12,13 @@ import { isExplicitJudgeDemo, readMpwBoardId, resolveMainnetSection, resolveWork
 import { GdsMicroscopeCanvas } from "./GdsMicroscopeCanvas";
 import { IrisHuntPanel, IrisHuntView, type IrisMode } from "./IrisHuntPanel";
 import { KpiStrip } from "./KpiStrip";
-import { ActivationProgress, LaunchBanner, type ActivationSource } from "./LaunchBanner";
-import { LiveLithoPreview } from "./LiveLithoPreview";
+import { ActivationProgress, LaunchBanner } from "./LaunchBanner";
 import { LiveMpwMarketView } from "./LiveMpwMarketView";
+import { LiveRewardsPanel } from "./LiveRewardsPanel";
 import { useRegistrySnapshot } from "./LiveRegistryPanel";
 import { LithoFabView } from "./LithoFabView";
+import { MainnetModule } from "./MainnetModule";
+import { HeroIllustration } from "./MainnetOverview";
 import { MpwMarketView } from "./MpwMarketView";
 import { Navbar } from "./Navbar";
 import { PqcParetoChart } from "./PqcParetoChart";
@@ -25,6 +27,7 @@ import { QuickStartBar } from "./QuickStartBar";
 import { Test1QuickStartPanel } from "./Test1QuickStartPanel";
 import { ActivityRecords, SectionTitle, type PanelProps } from "./ui";
 import { XLayerView } from "./XLAYERView";
+import { usePrelaunchWallet } from "./usePrelaunchWallet";
 
 const titles = {
   litho: { title: ["光刻工坊", "Litho Fab"], description: ["选一套方案，缺少的材料随订单补齐。", "Choose a preset and buy any missing materials with your order."] },
@@ -38,8 +41,11 @@ function readLocation() {
   const [section, query] = hash.slice(1).split("?", 2);
   const options = new URLSearchParams(query);
   const preset = options.get("preset");
+  const route = resolveWorkbenchRoute(search, hash, liveDeploymentConfigured);
+  const mainnetAnchor = route === "xlayer" && ["#wallet-netlist-gds", "#live-test1-activation", "#live-rewards"].includes(hash) ? hash.slice(1) : undefined;
   return {
-    route: resolveWorkbenchRoute(search, hash, liveDeploymentConfigured),
+    route,
+    mainnetAnchor,
     judgeDemo: isExplicitJudgeDemo(search),
     section: resolveMainnetSection(hash),
     selectedBoardId: readMpwBoardId(hash),
@@ -55,9 +61,10 @@ export function Workbench() {
 
   useEffect(() => {
     const update = () => {
-      if (window.location.hash === "#workbench" || window.location.hash === "#wallet-netlist-gds") return;
-      setLocation(readLocation());
-      window.scrollTo(0, 0);
+      if (window.location.hash === "#workbench") return;
+      const next = readLocation();
+      setLocation(next);
+      if (!next.mainnetAnchor) window.scrollTo(0, 0);
     };
     setLocation(readLocation());
     window.addEventListener("hashchange", update);
@@ -68,6 +75,13 @@ export function Workbench() {
     };
   }, []);
 
+  const mainnetAnchor = location?.mainnetAnchor;
+  useEffect(() => {
+    if (!mainnetAnchor) return;
+    const frame = window.requestAnimationFrame(() => document.getElementById(mainnetAnchor)?.scrollIntoView());
+    return () => window.cancelAnimationFrame(frame);
+  }, [mainnetAnchor]);
+
   if (location === null) return <main className="workbench" aria-busy="true"><LaunchBanner /><div className="activation-rail"><ActivationProgress activationCount={liveDeploymentConfigured ? null : 0n} source={liveDeploymentConfigured ? "loading" : "unconfigured"} /></div><p role="status">{t("正在打开 SiliconZero…", "Opening SiliconZero…")}</p></main>;
   if (location.route === "xlayer") return <XLayerWorkbench section={location.section} selectedBoardId={location.selectedBoardId} />;
   return <SandboxWorkbench route={location.route} judgeDemo={location.judgeDemo} selectedBoardId={location.selectedBoardId} focusSettlement={location.focusSettlement} focusProof={location.focusProof} fabPreset={location.fabPreset} />;
@@ -76,17 +90,35 @@ export function Workbench() {
 function XLayerWorkbench({ section, selectedBoardId }: { section: MainnetSection; selectedBoardId?: string }) {
   const { t } = useLocale();
   const registry = useRegistrySnapshot(liveDeploymentConfigured);
-  const count = liveDeploymentConfigured ? registry.snapshot?.registeredCount ?? null : 0n;
+  const wallet = usePrelaunchWallet(false);
+  const [verified, setVerified] = useState<{ proof: NetlistProof; fromWallet: boolean }>();
+  const account = wallet.connection?.account;
+  const proof = verified && (!verified.fromWallet || account?.toLowerCase() === verified.proof.owner.toLowerCase())
+    ? verified.proof : undefined;
+  const showWalletProof = useCallback((next: NetlistProof | undefined) => {
+    setVerified((current) => next ? { proof: next, fromWallet: true } : current?.fromWallet ? undefined : current);
+  }, []);
+  const showPublicProof = useCallback((next: NetlistProof) => setVerified({ proof: next, fromWallet: false }), []);
   const source = !liveDeploymentConfigured ? "unconfigured" : registry.snapshot ? "registry" : registry.error ? "unavailable" : "loading";
   return <>
     <a className="skip-link" href="#workbench">{t("跳到工作台", "Skip to workbench")}</a>
-    <Navbar route="xlayer" section={section} mainnetConfigured={liveDeploymentConfigured} />
+    <Navbar route="xlayer" section={section} mainnetConfigured={liveDeploymentConfigured} account={account} />
     <main id="workbench" className="workbench" tabIndex={-1} aria-busy="false">
-      <LaunchBanner />
-      <div className="activation-rail"><ActivationProgress activationCount={count} source={source} /></div>
+      <LaunchBanner mainnet={registry.snapshot ?? null} />
+      <div hidden={section !== "overview"}><XLayerView registry={registry} source={source} wallet={wallet}
+        proof={proof} onWalletProof={showWalletProof} onVerifiedProof={showPublicProof} />
+        {section === "overview" && <div id="live-rewards" className="proof-anchor mt-4"><LiveRewardsPanel wallet={wallet} /></div>}
+      </div>
       {section === "mpw" && <LiveMpwMarketView blockNumber={registry.snapshot?.blockNumber} />}
-      {section === "litho" && <LiveLithoPreview blockNumber={registry.snapshot?.blockNumber} selectedBoardId={selectedBoardId} genesisLive={registry.snapshot?.genesisState === "live"} />}
-      {section === "xlayer" && <XLayerView registry={registry} />}
+      {section !== "overview" && section !== "mpw" && <MainnetModule key={section} module={section}
+        registryOnline={Boolean(registry.snapshot)}
+        blockNumber={registry.snapshot?.blockNumber}
+        arena={registry.snapshot?.arena}
+        miningPool={registry.snapshot?.miningPool}
+        verifiedDesign={proof}
+        wallet={wallet}
+        selectedBoardId={selectedBoardId}
+        genesisLive={registry.snapshot?.genesisState === "live"} />}
       <footer className="footer"><strong>SiliconZero</strong><span>{liveDeploymentConfigured ? t("X Layer 主网预激活", "X Layer Mainnet · Pre-Launch") : t("X Layer 主网 · 所有权核验", "X Layer Mainnet · ownership lookup")}</span><a href="?demo=1">{t("评委沙盒", "Judge Sandbox")} <ArrowUpRight size={14} /></a></footer>
     </main>
   </>;
@@ -170,7 +202,7 @@ function SandboxWorkbench({ route, judgeDemo, selectedBoardId, focusSettlement, 
     <a className="skip-link" href="#workbench">{t("跳到工作台", "Skip to workbench")}</a>
     <Navbar route={route} mainnetConfigured={liveDeploymentConfigured} balance={state.balance} halvingDays={Math.floor(nextHalvingSeconds(state) / DAY)} highlightFaucet={lowBalance} faucet={() => dispatch({ type: "FAUCET" })} />
     <main id="workbench" className="workbench" tabIndex={-1} aria-busy={!ready}>
-      <LaunchBanner />
+      <LaunchBanner sandbox />
       {route === "overview" && <>
         <section className="hero overview-hero">
           <div className="hero-copy">
@@ -236,7 +268,7 @@ function SandboxWorkbench({ route, judgeDemo, selectedBoardId, focusSettlement, 
         {route === "pqc" && <PqcSwarmView {...details} />}
         {route === "mpw" && <MpwMarketView {...details} />}
       </>}
-      <footer className="footer"><strong>SiliconZero</strong><span>{t("本地模拟 · Test1 数据来自 X Layer", "Local simulation · Test1 lookups read X Layer")}</span><a href="?demo=0#xlayer">{liveDeploymentConfigured ? t("X Layer 主网预激活", "X Layer Pre-Launch") : t("Test1 链上所有权", "Live Test1 ownership")} <ArrowUpRight size={14} /></a></footer>
+      <footer className="footer"><strong>SiliconZero</strong><span>{t("本地模拟 · Test1 数据来自 X Layer", "Local simulation · Test1 lookups read X Layer")}</span><a href="?demo=0#overview">{liveDeploymentConfigured ? t("X Layer 主网预激活", "X Layer Pre-Launch") : t("Test1 链上所有权", "Live Test1 ownership")} <ArrowUpRight size={14} /></a></footer>
     </main>
     {ready && notice && <div key={fabricationToast ? latestLog.id : "notice"} className={`toast ${notice.kind}${fabricationToast ? " fab-toast" : ""}`} role={notice.kind === "error" ? "alert" : "status"}>
       {notice.kind === "error" ? <CircleX size={18} /> : notice.kind === "info" ? <Info size={18} /> : <CircleCheck size={18} />}
@@ -244,16 +276,6 @@ function SandboxWorkbench({ route, judgeDemo, selectedBoardId, focusSettlement, 
       <button type="button" aria-label={t("关闭提示", "Dismiss notification")} onClick={() => dispatch({ type: "DISMISS_NOTICE" })}><X size={16} /></button>
     </div>}
   </>;
-}
-
-function HeroIllustration({ activationCount, source }: { activationCount: bigint; source: ActivationSource }) {
-  return <div className="hero-glass">
-    <div className="hero-visual" aria-hidden="true">
-      <div className="hero-wafer">{Array.from({ length: 24 }, (_, index) => <i key={index} />)}</div>
-      <div className="hero-euv-line" />
-    </div>
-    <ActivationProgress activationCount={activationCount} source={source} />
-  </div>;
 }
 
 function SandboxActivity({ state, dispatch }: PanelProps) {

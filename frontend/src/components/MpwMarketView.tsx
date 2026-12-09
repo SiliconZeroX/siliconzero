@@ -1,11 +1,11 @@
-import { Boxes, CircuitBoard, Download, ExternalLink, Factory, Layers3, Split, Vote } from "lucide-react";
+import { Boxes, CircuitBoard, Download, ExternalLink, Factory, Layers3, ScanLine, Split } from "lucide-react";
 import { useState } from "react";
 import { useLocale } from "@/lib/locale";
-import { getMpwBoardOptions, isBoardActive, NODES, TIERS } from "@/lib/protocolMath";
+import { getMpwBoardOptions, isBoardActive, TIERS } from "@/lib/protocolMath";
 import { makeDewebManifest } from "@/lib/sandboxStore";
 import { mpwRentHref } from "@/lib/workbenchRoute";
 import { MpwListingCards } from "./MpwListingCards";
-import { Empty, fmt, type PanelProps, SectionTitle, Stat } from "./ui";
+import { fmt, type PanelProps, SectionTitle, Stat } from "./ui";
 
 export function MpwMarketView({ state, dispatch }: PanelProps) {
   const { t } = useLocale();
@@ -22,7 +22,6 @@ export function MpwMarketView({ state, dispatch }: PanelProps) {
     remainingSlots: board.availableSlots,
     feeBps: board.feeBps,
   }));
-  const proposal = NODES.find((node) => node.id === state.redline + 1);
   const listable = state.points.filter((point) => point.owner === state.wallet && !point.superseded && !state.blueprints.some((entry) => entry.pointId === point.id));
   const selectedPoint = listable.find((point) => point.id === pointId) ?? listable[0];
 
@@ -51,9 +50,8 @@ export function MpwMarketView({ state, dispatch }: PanelProps) {
         </form>
       </section>
       <section className="surface tool-panel">
-        <SectionTitle icon={Vote} title={t("动态开放制程边界", "Dynamic process redline")} description={t("已登记的 Test1 持有人可在沙盒投票开放更新的制程节点。", "A registered Test1 holder can cast a sandbox governance vote to open a newer process node.")} />
-        <div className="stat-grid two"><Stat label={t("当前开放边界", "Current open boundary")} value={`${NODES.find(({ id }) => id === state.redline)?.nm}nm`} /><Stat label={t("投票资格", "Eligible voter")} value={active ? t("Test1 已激活", "Active Test1") : t("未激活", "Inactive")} /></div>
-        {proposal ? <div className="stack"><Stat label={t("下一个可开放节点", "Next eligible node")} value={`${proposal.nm}nm · ${proposal.multiplier}×`} /><button type="button" className="button button-primary" disabled={!active} onClick={() => dispatch({ type: "VOTE_REDLINE", node: proposal.id })}><Vote size={16} /> {t("提交 Test1 投票", "Cast Test1 vote")}</button></div> : <Empty>{t("所有模拟制程节点均已开放。", "All simulated process nodes are open.")}</Empty>}
+        <SectionTitle icon={ScanLine} title={t("v1 工艺边界", "v1 process redline")} />
+        <div className="stat-grid two"><Stat label={t("开放制程", "Open silicon")} value="180 / 130 / 55 / 25 nm" /><Stat label={t("黑盒制程 · 可受 IRIS 审计", "Blackbox · IRIS auditable")} value="7 / 2 nm" /></div>
         <div className="form-separated inline-actions"><button type="button" className="button button-secondary" onClick={downloadManifest}><Download size={16} /> {t("导出 DeWEB JSON", "Export DeWEB JSON")}</button><span className="quiet">{t("SiliconZero 清单参考 TapeOut 草案。", "SiliconZero manifest inspired by a TapeOut draft.")}</span></div>
       </section>
     </div>
