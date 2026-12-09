@@ -1,0 +1,54 @@
+SiliconZero | X Layer testnet 1952 fork | block 48366166
+Public Quicknet round 34674386. Events below are local fork emissions.
+Call gas
+Fabrication request chip: 1
+Fabrication request gas: 236887
+Fabrication request chip: 2
+Fabrication request gas: 258446
+Fabrication request chip: 3
+Fabrication request gas: 191087
+Quicknet proof gas: 186591
+Failed chip actual Quicknet roll: 8025
+Successful chip: 1
+Actual Quicknet roll: 495
+Yield threshold bps: 6500
+Fabrication resolution gas: 311387
+Shield charge gas: 28878
+Successful chip: 2
+Actual Quicknet roll: 7283
+Yield threshold bps: 7500
+Fabrication resolution gas: 176595
+Shield charge gas: 28878
+Entropy: 0xC2F998cB746214e6dA14456681da5bC5F7E68691
+Fab: 0xd44afEFb935e835df6A71Fd575D788F4AD2c6f58
+IRIS: 0x71831BCc21525a65fe3F4D947566A7a11771b323
+7nm seed: 0x795703374f108d4cc9c72944db9275358d9dcc8e45de662ecdf09791165ea172
+2nm seed: 0x068326fe14027e3e20a62ef27938e74bb7680d0cbc74e13cd70ef22d5e171ca2
+Audit slash locked amount: 27000000000000000000
+Shielded audit fee: 20000000000000000000
+IRIS grant: 13500000000000000000
+IRIS commit gas: 166704
+IRIS reveal gas: 99562
+Audit slash locked amount: 45000000000000000000
+Shielded audit fee: 20000000000000000000
+IRIS grant: 22500000000000000000
+IRIS commit gas: 144821
+IRIS reveal gas: 98005
+
+Events
+FabricationRequested(jobId: 1, round: 34674386 [3.467e7], deadline: 1796912862 [1.796e9], blackbox: true)
+FabricationRequested(chipId: 1, owner: 0x0000000000000000000000000000000000a01952, node: 4, cost: 54000000000000000000 [5.4e19])
+FabricationRequested(jobId: 2, round: 34674386 [3.467e7], deadline: 1796912862 [1.796e9], blackbox: true)
+FabricationRequested(chipId: 2, owner: 0x0000000000000000000000000000000000a01952, node: 5, cost: 90000000000000000000 [9e19])
+FabricationRequested(jobId: 3, round: 34674386 [3.467e7], deadline: 1796912862 [1.796e9], blackbox: true)
+FabricationRequested(chipId: 3, owner: 0x0000000000000000000000000000000000a01952, node: 4, cost: 54000000000000000000 [5.4e19])
+RoundProven(roundNumber: 34674386 [3.467e7], randomness: 0xc1373cd45b73e41b1fb3be662c1ec4bcf14cd16fdb04299e03255b2be3e96aca, signature: 0x8b314551abcd1578f6f2823fe56d57fc6dba29e868fe126a862a0ce586d9648acbaf44309040481427070d35189827da)
+FabricationResolved(chipId: 3, success: false, lockedSil: 0)
+FabricationResolved(chipId: 1, success: true, lockedSil: 27000000000000000000 [2.7e19])
+MetalShieldCharged(chipId: 1, shieldUntil: 1796999322 [1.796e9])
+FabricationResolved(chipId: 2, success: true, lockedSil: 45000000000000000000 [4.5e19])
+MetalShieldCharged(chipId: 2, shieldUntil: 1796999322 [1.796e9])
+AuditCommitted(chipId: 1, hunter: 0x0000000000000000000000000000000000b01952, deadline: 1796830122 [1.796e9])
+AuditResolved(chipId: 1, hunter: 0x0000000000000000000000000000000000b01952, hit: true, recovery: 27000000000000000000 [2.7e19])
+AuditCommitted(chipId: 2, hunter: 0x0000000000000000000000000000000000b01952, deadline: 1796830122 [1.796e9])
+AuditResolved(chipId: 2, hunter: 0x0000000000000000000000000000000000b01952, hit: true, recovery: 45000000000000000000 [4.5e19])
