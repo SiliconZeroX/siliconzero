@@ -7,6 +7,17 @@ test("configured root opens Pre-Launch while unconfigured root opens the demo", 
   assert.equal(resolveWorkbenchRoute("", "#litho", true), "xlayer");
   assert.equal(resolveWorkbenchRoute("", "", false), "overview");
   assert.equal(resolveWorkbenchRoute("?demo=0", "#xlayer", false), "xlayer");
+  assert.equal(resolveMainnetSection(""), "overview");
+  assert.equal(resolveMainnetSection("#xlayer"), "overview");
+});
+
+test("mainnet module navigation never selects the simulation", () => {
+  for (const route of ["overview", "litho", "iris", "pqc", "mpw", "ip"]) {
+    const hash = `#${route}`;
+    assert.equal(resolveWorkbenchRoute("", hash, true), "xlayer");
+    assert.equal(resolveMainnetSection(hash), route);
+  }
+  assert.equal(resolveWorkbenchRoute("?demo=1", "#ip", true), "overview");
 });
 
 test("explicit judge mode keeps every sandbox route independent of the live deployment", () => {
