@@ -158,10 +158,14 @@ contract SiliconZeroCoreTest is ProtocolFixture {
         pareto.listBlueprint(incumbent, 10 ether, true);
         uint256 startWallet = sil.balanceOf(alice);
         uint256 startSupply = sil.totalSupply();
+        uint256 startDividends = sil.balanceOf(address(dividends));
+        uint256 startMining = sil.balanceOf(address(mining));
         vm.prank(bob);
         pareto.buyBlueprint(incumbent, 10 ether);
         assertEq(sil.balanceOf(alice) - startWallet, 8 ether);
         assertEq(startSupply - sil.totalSupply(), 1.5 ether);
+        assertEq(sil.balanceOf(address(dividends)) - startDividends, 0.5 ether);
+        assertEq(sil.balanceOf(address(mining)), startMining);
         assertTrue(pareto.usableBlueprint(incumbent, bob, 80));
         vm.prank(bob);
         bytes32 replacement = pareto.verifyAndSubmit(track, abi.encode(uint32(77), uint32(11), uint32(390)));
@@ -171,10 +175,11 @@ contract SiliconZeroCoreTest is ProtocolFixture {
 
     function testNativeAndBemBuybackSplitAndLpLock() public {
         _board(alice, 421);
-        vm.startPrank(alice);
-        materials.mintGenesisStarterPack{value: STARTER_OKB}(false);
-        materials.mintGenesisStarterPack(true);
-        vm.stopPrank();
+        vm.prank(alice);
+        (bool donated,) = address(vault).call{value: STARTER_OKB}("");
+        assertTrue(donated);
+        vm.prank(alice);
+        assertTrue(bem.transfer(address(vault), STARTER_BEM));
         assertEq(vault.availableRevenue(address(0)), STARTER_OKB);
         assertEq(vault.availableRevenue(address(bem)), STARTER_BEM);
         deal(address(sil), address(dex), 1000 ether);
@@ -189,11 +194,47 @@ contract SiliconZeroCoreTest is ProtocolFixture {
         assertEq(vault.dividendLiability(address(bem)) + vault.dividendReserve(address(bem)), STARTER_BEM * 20 / 100);
         assertApproxEqAbs(vault.dividendLiability(address(0)), STARTER_OKB * 20 / 100, 1);
         assertApproxEqAbs(vault.dividendLiability(address(bem)), STARTER_BEM * 20 / 100, 1);
+        uint32 version = boards.registrationVersion(421);
+        assertGt(vault.credits(address(0), 421, version), 0);
+        assertGt(vault.credits(address(bem), 421, version), 0);
         vm.prank(alice);
         nft.transferFrom(alice, bob, 421);
+        assertEq(vault.credits(address(0), 421, version), 0);
+        assertEq(vault.credits(address(bem), 421, version), 0);
         vm.expectRevert(POLBuybackVault.InvalidRevenue.selector);
         vm.prank(alice);
         vault.claimDividend(address(0), 421);
+    }
+
+    function testGenesisStarterPaymentsAreReservedAndLockedWithoutBuybackOrDividend() public {
+        vm.expectRevert(POLBuybackVault.InvalidRevenue.selector);
+        vault.recordGenesisStarterPack(address(0), 1);
+        vm.startPrank(alice);
+        materials.mintGenesisStarterPack{value: STARTER_OKB}(false);
+        materials.mintGenesisStarterPack(true);
+        vm.stopPrank();
+
+        assertEq(vault.genesisPolReserve(address(0)), STARTER_OKB);
+        assertEq(vault.genesisPolReserve(address(bem)), STARTER_BEM);
+        assertEq(vault.availableRevenue(address(0)), 0);
+        assertEq(vault.availableRevenue(address(bem)), 0);
+        vm.expectRevert(POLBuybackVault.InvalidRevenue.selector);
+        vault.distributeExternalRevenue(address(0), STARTER_OKB, 5 ether, 3 ether, 1 ether, block.timestamp);
+        vm.expectRevert(POLBuybackVault.InvalidRevenue.selector);
+        vault.seedGenesisPOL(address(0), STARTER_OKB, 3 ether, 1 ether, block.timestamp);
+        assertEq(vault.genesisPolReserve(address(0)), STARTER_OKB);
+
+        deal(address(sil), address(vault), 33 ether);
+        uint256 supply = sil.totalSupply();
+        vault.seedGenesisPOL(address(0), STARTER_OKB, 3 ether, 1 ether, block.timestamp);
+        vault.seedGenesisPOL(address(bem), STARTER_BEM, 30 ether, 10 ether, block.timestamp);
+        assertEq(dex.lp().balanceOf(vault.LP_SINK()), 11 ether);
+        assertEq(dex.lp().balanceOf(address(vault)), 0);
+        assertEq(vault.genesisPolReserve(address(0)), 0);
+        assertEq(vault.genesisPolReserve(address(bem)), 0);
+        assertEq(vault.dividendReserve(address(0)), 0);
+        assertEq(vault.dividendReserve(address(bem)), 0);
+        assertEq(sil.totalSupply(), supply);
     }
 
     function testVRGDADiscountAndStarterDeadline() public {
@@ -213,7 +254,7 @@ contract SiliconZeroCoreTest is ProtocolFixture {
         materials.mintGenesisStarterPack{value: STARTER_OKB}(false);
     }
 
-    function testBlackboxWithoutValidCommitmentCanRecoverEscrowAfterTimeout() public {
+    function testBlackboxWithUnanchoredSuccessfulYieldCanRecoverEscrowAfterTimeout() public {
         uint256 id = _startJob(alice, 4, false, 0, true);
         uint256 fee = fab.getChip(id).externalFee;
         uint256 paid = fab.getChip(id).paidSil;
@@ -232,5 +273,20 @@ contract SiliconZeroCoreTest is ProtocolFixture {
         assertEq(materials.balanceOf(alice, 2), 4);
         assertEq(materials.balanceOf(alice, 3), 1);
         assertEq(uint8(fab.getChip(id).status), uint8(LithoFabEngine.Status.Cancelled));
+    }
+
+    function testBlackboxWithCertifiedFailureCannotUseMissingAnchorToRecoverEscrow() public {
+        uint256 id = _startJob(alice, 4, false, 0, false);
+        LithoFabEngine.Chip memory chip = fab.getChip(id);
+        fixtures.deliver(id, 9_999, bytes32(0));
+        vm.warp(vm.getBlockTimestamp() + 1 days);
+
+        vm.expectRevert(LithoFabEngine.Unready.selector);
+        vm.prank(alice);
+        fab.cancelUnfulfilled(id);
+        assertFalse(fab.resolveFabrication(id));
+        assertEq(uint8(fab.getChip(id).status), uint8(LithoFabEngine.Status.Failed));
+        assertEq(fab.getChip(id).trojanSeed, bytes32(0));
+        assertEq(materials.balanceOf(alice, materials.PHOTO_MASK()), fab.photoMaskCost(chip.node));
     }
 }

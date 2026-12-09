@@ -9,6 +9,40 @@ import {TCT1MotherboardRegistry} from "../src/TCT1MotherboardRegistry.sol";
 contract FabricationMaterialsTest is ProtocolFixture {
     event MetalShieldCharged(uint256 indexed chipId, uint64 shieldUntil);
 
+    function testV1ProcessBoundaryIsFixedAcrossAllNodes() public {
+        assertEq(fab.openRedlineNode(), 3);
+        (bool voteOpened, bytes memory voteResult) = address(pareto).call(abi.encodeWithSignature("openRedlineVote()"));
+        assertFalse(voteOpened);
+        assertEq(voteResult.length, 0);
+        vm.prank(address(pareto));
+        (bool boundaryChanged, bytes memory boundaryResult) =
+            address(fab).call(abi.encodeWithSignature("setOpenRedline(uint8)", 4));
+        assertFalse(boundaryChanged);
+        assertEq(boundaryResult.length, 0);
+        assertEq(fab.openRedlineNode(), 3);
+
+        for (uint8 node; node < 6; ++node) {
+            bool blackbox = node >= 4;
+            vm.expectRevert(LithoFabEngine.InvalidFabrication.selector);
+            fab.quoteExternalFee(node, !blackbox, false, false);
+            if (blackbox) assertGt(fab.quoteExternalFee(node, true, false, false), 0);
+            else assertEq(fab.quoteExternalFee(node, false, false, false), 0);
+
+            uint256 id = _startJob(alice, node, false, 0, true);
+            assertEq(fab.getChip(id).blackbox, blackbox);
+            assertEq(fixtures.requested(id), blackbox);
+            if (blackbox) fixtures.deliver(id, 0, TEST_AUDIT_SEED);
+            assertTrue(fab.resolveFabrication(id));
+            assertEq(fab.getChip(id).trojanSeed, blackbox ? TEST_AUDIT_SEED : bytes32(0));
+
+            uint64 auditUntil = uint64(vm.getBlockTimestamp() + 1 hours);
+            if (!blackbox) vm.expectRevert(LithoFabEngine.InvalidFabrication.selector);
+            vm.prank(address(iris));
+            fab.lockForAudit(id, auditUntil);
+            assertEq(fab.getChip(id).auditLockUntil, blackbox ? auditUntil : 0);
+        }
+    }
+
     function testPhotoMasksAreDeductedAndRestoredForEveryNode() public {
         uint256[6] memory maskCosts = [uint256(1), 1, 2, 2, 4, 6];
         _buy(alice, 1, 2);
@@ -73,7 +107,7 @@ contract FabricationMaterialsTest is ProtocolFixture {
 
         _expectShieldDenied(alice, openChip);
         _expectShieldDenied(alice, blackbox);
-        fixtures.deliver(blackbox, 0, keccak256(abi.encode(AUDIT_WORD)));
+        fixtures.deliver(blackbox, 0, TEST_AUDIT_SEED);
         assertTrue(fab.resolveFabrication(blackbox));
         _expectShieldDenied(bob, blackbox);
 
@@ -92,7 +126,7 @@ contract FabricationMaterialsTest is ProtocolFixture {
         fab.chargeMetalShield(id);
         uint256 shieldUntil = fab.getChip(id).shieldUntil;
         uint256 fee = iris.AUDIT_FEE();
-        bytes32 commitment = iris.commitmentFor(id, bob, AUDIT_WORD, bytes32("paid"));
+        bytes32 commitment = iris.commitmentFor(id, bob, bytes32("shield witness"), bytes32("paid"));
 
         _buy(bob, 4, 1);
         vm.warp(shieldUntil - 1);
@@ -136,7 +170,7 @@ contract FabricationMaterialsTest is ProtocolFixture {
         vm.warp(fab.getChip(id).shieldUntil);
         _buy(bob, 4, 1);
         uint256 before = sil.balanceOf(bob);
-        bytes32 commitment = iris.commitmentFor(id, bob, AUDIT_WORD, bytes32("unshielded"));
+        bytes32 commitment = iris.commitmentFor(id, bob, bytes32("shield witness"), bytes32("unshielded"));
         vm.prank(bob);
         iris.commitAudit(id, commitment, false, 0);
         assertEq(materials.balanceOf(bob, 4), 0);
@@ -151,7 +185,7 @@ contract FabricationMaterialsTest is ProtocolFixture {
         _buy(alice, 6, 1);
         vm.prank(alice);
         fab.chargeMetalShield(id);
-        bytes32 commitment = iris.commitmentFor(id, bob, AUDIT_WORD, bytes32("free"));
+        bytes32 commitment = iris.commitmentFor(id, bob, bytes32("shield witness"), bytes32("free"));
         uint256 walletBefore = sil.balanceOf(bob);
 
         vm.prank(bob);

@@ -150,7 +150,8 @@ contract RewardAccumulatorsTest is ProtocolFixture {
         assertGt(mining.claimBoard(7_000), 0);
 
         vm.prank(alice);
-        materials.mintGenesisStarterPack{value: STARTER_OKB}(false);
+        (bool donated,) = address(vault).call{value: STARTER_OKB}("");
+        assertTrue(donated);
         deal(address(sil), address(dex), 1000 ether);
         deal(address(sil), address(vault), 1000 ether);
         vault.distributeExternalRevenue(address(0), STARTER_OKB, 5 ether, 3 ether, 1 ether, block.timestamp);

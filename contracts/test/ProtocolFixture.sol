@@ -42,13 +42,15 @@ contract FixtureVerification is INetlistScore, IBemStaking, IEntropy, IParetoVer
     struct FixtureResult {
         bool ready;
         uint256 roll;
-        bytes32 auditCommitment;
+        bytes32 trojanSeed;
     }
     address public immutable operator = msg.sender;
     address public fabricator;
     mapping(uint256 => FixtureResult) public resolved;
     mapping(uint256 => bool) public requested;
     mapping(address => bool) public override isStaking;
+    mapping(bytes32 => uint64) public probeDeadlines;
+    mapping(bytes32 => FixtureResult) private probeResults;
 
     function wire(address engine) external {
         require(msg.sender == operator && fabricator == address(0));
@@ -69,14 +71,30 @@ contract FixtureVerification is INetlistScore, IBemStaking, IEntropy, IParetoVer
         requested[jobId] = true;
     }
 
-    function deliver(uint256 jobId, uint256 roll, bytes32 auditCommitment) external {
+    function deliver(uint256 jobId, uint256 roll, bytes32 trojanSeed) external {
         require(msg.sender == operator && requested[jobId] && !resolved[jobId].ready);
-        resolved[jobId] = FixtureResult(true, roll, auditCommitment);
+        resolved[jobId] = FixtureResult(true, roll, trojanSeed);
     }
 
-    function result(uint256 jobId) external view returns (bool ready, uint256 roll, bytes32 auditCommitment) {
+    function result(uint256 jobId) external view returns (bool ready, uint256 roll, bytes32 trojanSeed) {
         FixtureResult memory fixture = resolved[jobId];
-        return (fixture.ready, fixture.roll, fixture.auditCommitment);
+        return (fixture.ready, fixture.roll, fixture.trojanSeed);
+    }
+
+    function requestProbe(bytes32 jobId) external returns (uint64 deadline) {
+        require(msg.sender == LithoFabEngine(fabricator).arena() && probeDeadlines[jobId] == 0);
+        deadline = uint64(block.timestamp + 1 days);
+        probeDeadlines[jobId] = deadline;
+    }
+
+    function deliverProbe(bytes32 jobId, uint256 roll) external {
+        require(msg.sender == operator && block.timestamp < probeDeadlines[jobId] && !probeResults[jobId].ready);
+        probeResults[jobId] = FixtureResult(true, roll, bytes32(0));
+    }
+
+    function probeEntropyResult(bytes32 jobId) external view returns (bool ready, uint256 roll) {
+        FixtureResult memory fixture = probeResults[jobId];
+        return (fixture.ready, fixture.roll);
     }
 
     function verify(bytes32 track, bytes calldata payload) external pure returns (bytes32, uint32, uint32, uint32) {
@@ -92,6 +110,14 @@ contract FixtureVerification is INetlistScore, IBemStaking, IEntropy, IParetoVer
         constructor(SILToken token) {
             sil = token;
             lp = new FixtureERC20("Fixture LP", "F-LP");
+        }
+
+        function guardedBuybackMinimum(address, uint256) external pure returns (uint256) {
+            return 1;
+        }
+
+        function guardedLiquidityMinimum(address, uint256, uint256) external pure returns (uint256) {
+            return 1;
         }
 
         function buySIL(address asset, uint256 input, uint256 minOut, uint256) external payable {
@@ -120,7 +146,7 @@ contract FixtureVerification is INetlistScore, IBemStaking, IEntropy, IParetoVer
         uint256 internal constant STARTER_OKB = 0.01 ether;
         uint256 internal constant STARTER_BEM = 1 ether;
         uint256 internal constant LICENSE_7NM = 0.02 ether;
-        bytes32 internal constant AUDIT_WORD = keccak256("SiliconZero synthetic fixture");
+        bytes32 internal constant TEST_AUDIT_SEED = keccak256("SiliconZero test-only fault-vector seed");
         address internal alice = makeAddr("Alice");
         address internal bob = makeAddr("Bob");
         GenesisEmissionVault internal genesis;
@@ -147,6 +173,10 @@ contract FixtureVerification is INetlistScore, IBemStaking, IEntropy, IParetoVer
             uint256 launch = block.timestamp + 1 days;
             genesis.setGenesisStartTime(launch);
             vm.warp(launch + genesis.EPOCH_DURATION());
+        }
+
+        function _createArena(LithoFabEngine engine) internal virtual returns (IRISHuntArena) {
+            return new IRISHuntArena(engine);
         }
 
         function _deployProtocol() internal {
@@ -178,8 +208,8 @@ contract FixtureVerification is INetlistScore, IBemStaking, IEntropy, IParetoVer
                 [uint256(2 ether), 5 ether],
                 address(this)
             );
-            iris = new IRISHuntArena(fab);
-            pareto = new PoADParetoAndIP(fab, fixtures, ITapeSwarmAdapter(address(0)), 1, address(this));
+            iris = _createArena(fab);
+            pareto = new PoADParetoAndIP(fab, fixtures, ITapeSwarmAdapter(address(0)), address(this));
             genesis.setPools(address(mining), address(pareto));
             mining.setSource(fab);
             boards.setArena(address(iris));
@@ -252,7 +282,7 @@ contract FixtureVerification is INetlistScore, IBemStaking, IEntropy, IParetoVer
 
         function _chip(address creator, uint8 node, bool mounted, uint256 tokenId) internal returns (uint256 id) {
             id = _startJob(creator, node, mounted, tokenId, true);
-            if (fixtures.requested(id)) fixtures.deliver(id, 0, keccak256(abi.encode(AUDIT_WORD)));
+            if (fixtures.requested(id)) fixtures.deliver(id, 0, TEST_AUDIT_SEED);
             require(fab.resolveFabrication(id));
         }
     }
