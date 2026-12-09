@@ -18,5 +18,5 @@ interface IParetoVerifier {
 
 interface IEntropy {
     function request(uint256 jobId) external;
-    function result(uint256 jobId) external view returns (bool ready, uint256 roll, bytes32 auditCommitment);
+    function result(uint256 jobId) external view returns (bool ready, uint256 roll, bytes32 trojanSeed);
 }
