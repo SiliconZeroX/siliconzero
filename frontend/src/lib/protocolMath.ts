@@ -210,7 +210,7 @@ export function quoteMaterialBatch(state: Parameters<typeof materialQuote>[0], k
   return units(cost);
 }
 
-function standardCellsForGates(gates: number): number {
+export function standardCellsForGates(gates: number): number {
   return Math.ceil(Math.max(1, gates) / 16);
 }
 

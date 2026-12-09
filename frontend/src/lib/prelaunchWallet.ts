@@ -81,7 +81,7 @@ export async function switchToXLayer(provider: WalletProvider) {
   return chain;
 }
 
-async function assertSigningSession(connection: WalletConnection, current: () => WalletConnection | null) {
+export async function assertSigningSession(connection: WalletConnection, current: () => WalletConnection | null) {
   const [accounts, chain] = await Promise.all([
     connection.provider.request({ method: "eth_accounts" }),
     connection.provider.request({ method: "eth_chainId" }),

@@ -1,8 +1,9 @@
 const sandboxRoutes = ["overview", "litho", "iris", "pqc", "mpw"] as const;
+const mainnetSections = [...sandboxRoutes, "ip"] as const;
 
 export type SandboxRoute = typeof sandboxRoutes[number];
 export type WorkbenchRoute = SandboxRoute | "xlayer";
-export type MainnetSection = "xlayer" | "mpw" | "litho";
+export type MainnetSection = typeof mainnetSections[number];
 
 function requestedSection(hash: string) {
   return hash.slice(1).split("?", 1)[0];
@@ -10,7 +11,7 @@ function requestedSection(hash: string) {
 
 export function resolveMainnetSection(hash: string): MainnetSection {
   const section = requestedSection(hash);
-  return section === "mpw" || section === "litho" ? section : "xlayer";
+  return mainnetSections.find((entry) => entry === section) ?? "overview";
 }
 
 export function readMpwBoardId(hash: string) {
