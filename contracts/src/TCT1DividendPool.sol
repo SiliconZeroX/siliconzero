@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {SILToken} from "./SILToken.sol";
 import {GenesisEmissionVault} from "./GenesisEmissionVault.sol";
 import {IBoardSettlement, TCT1MotherboardRegistry} from "./TCT1MotherboardRegistry.sol";
 import {BoardRewardAccounting} from "./BoardRewardAccounting.sol";
 
 /// @notice Custody and weighted accrual for SIL shares reserved for registered motherboards.
-contract TCT1DividendPool is IBoardSettlement {
+contract TCT1DividendPool is IBoardSettlement, ReentrancyGuard {
+    using SafeERC20 for IERC20;
     using BoardRewardAccounting for BoardRewardAccounting.Ledger;
 
     SILToken public immutable sil;
@@ -25,32 +29,37 @@ contract TCT1DividendPool is IBoardSettlement {
         registry = boards;
     }
 
-    function checkpoint() public {
+    function checkpoint() external nonReentrant {
+        _checkpoint();
+    }
+
+    function _checkpoint() private {
         if (address(registry.dividendPool()) != address(this) || !genesis.isGenesisLive()) return;
         uint256 amount = sil.balanceOf(address(this)) - dividends.balance();
         dividends.spread(amount, registry.totalRegisteredWeight());
         if (amount != 0) emit DividendFunded(amount);
     }
 
-    function onBoardChanged(uint256 tokenId, uint32 nextVersion, uint256 oldWeight) external {
+    function onBoardChanged(uint256 tokenId, uint32 nextVersion, uint256 oldWeight) external nonReentrant {
         if (msg.sender != address(registry)) revert Unauthorized();
-        checkpoint();
+        _checkpoint();
         dividends.changePosition(tokenId, nextVersion, oldWeight, registry.totalRegisteredWeight() - oldWeight);
     }
 
-    function claimDividend(uint256 tokenId) external returns (uint256 amount) {
+    function claimDividend(uint256 tokenId) external nonReentrant returns (uint256 amount) {
         genesis.requireGenesisStarted();
         if (registry.activeHolder(tokenId) != msg.sender) revert Unauthorized();
         if (address(registry.dividendPool()) != address(this)) return 0;
-        checkpoint();
+        _checkpoint();
         amount = dividends.take(tokenId, registry.registrationVersion(tokenId), registry.genesisHashrate(tokenId));
         if (amount != 0) {
-            sil.transfer(msg.sender, amount);
+            IERC20(address(sil)).safeTransfer(msg.sender, amount);
             emit DividendClaimed(tokenId, msg.sender, amount);
         }
     }
 
     function pendingDividend(uint256 tokenId) external view returns (uint256) {
+        if (registry.activeHolder(tokenId) == address(0)) return 0;
         return dividends.pending(tokenId, registry.registrationVersion(tokenId), registry.genesisHashrate(tokenId));
     }
 

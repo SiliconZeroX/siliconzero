@@ -2,20 +2,35 @@
 pragma solidity 0.8.24;
 
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {SILToken} from "./SILToken.sol";
 
 interface IGenesisClockClient {
     function genesis() external view returns (address);
 }
 
-contract GenesisEmissionVault is Ownable {
+interface IGenesisRegistry {
+    function registeredCount() external view returns (uint256);
+}
+
+contract GenesisEmissionVault is Ownable, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    address private constant XLAYER_TEST1_REGISTRY = 0x21f89cF1622a10E4795D689E81109B558118c09B;
     uint256 public constant EPOCH_DURATION = 600;
     uint256 public constant HALVING_EPOCHS = 52_500;
     uint256 public constant FIRST_REWARD = 200 ether;
+    uint256 public constant GENESIS_NOTICE_PERIOD = 48 hours;
+    uint256 public constant GENESIS_BOARD_MILESTONE = 1_000;
 
     SILToken public immutable sil;
     address public immutable genesisAdministrator;
     address public genesisScheduleRelay;
+    IGenesisRegistry public launchRegistry;
+    uint256 public announcedGenesisTime;
+    uint256 public genesisAnnouncedAt;
     uint256 public genesisStartTime;
     bool public genesisLocked;
     uint256 public releasedEpochs;
@@ -27,8 +42,13 @@ contract GenesisEmissionVault is Ownable {
     error InvalidGenesisRelay();
     error GenesisAlreadyLocked();
     error GenesisNotStarted();
+    error InvalidLaunchRegistry();
+    error GenesisMilestoneNotMet();
+    error GenesisNoticeNotMet();
 
     event GenesisScheduled(uint256 indexed startTime);
+    event GenesisAnnounced(uint256 indexed startTime, uint256 announcedAt, uint256 registeredBoards);
+    event GenesisLaunchRegistrySet(address indexed registry);
     event GenesisScheduleRelaySet(address indexed relay);
     event Released(uint256 indexed throughEpoch, uint256 miningAmount, uint256 paretoAmount);
 
@@ -43,9 +63,46 @@ contract GenesisEmissionVault is Ownable {
         }
         if (genesisLocked) revert GenesisAlreadyLocked();
         if (startTime <= block.timestamp) revert InvalidGenesisTime();
+        if (_requiresNotice()) {
+            _checkMilestone();
+            if (announcedGenesisTime != startTime || block.timestamp - genesisAnnouncedAt < GENESIS_NOTICE_PERIOD) {
+                revert GenesisNoticeNotMet();
+            }
+        }
         genesisStartTime = startTime;
         genesisLocked = true;
         emit GenesisScheduled(startTime);
+    }
+
+    /// @notice Bind the already deployed Registry as the source of the launch milestone.
+    function setLaunchRegistry(address registry) external {
+        if (msg.sender != genesisAdministrator) revert OwnableUnauthorizedAccount(msg.sender);
+        if (genesisLocked) revert GenesisAlreadyLocked();
+        if (address(launchRegistry) != address(0) || registry.code.length == 0
+            || (block.chainid == 196 && registry != XLAYER_TEST1_REGISTRY)) revert InvalidLaunchRegistry();
+        launchRegistry = IGenesisRegistry(registry);
+        emit GenesisLaunchRegistrySet(registry);
+    }
+
+    /// @notice Publish the exact start time. Editing the announcement restarts its public notice period.
+    function announceGenesisStartTime(uint256 startTime) external {
+        if (msg.sender != genesisAdministrator) revert OwnableUnauthorizedAccount(msg.sender);
+        if (genesisLocked) revert GenesisAlreadyLocked();
+        if (startTime <= block.timestamp + GENESIS_NOTICE_PERIOD) revert InvalidGenesisTime();
+        uint256 count = _checkMilestone();
+        announcedGenesisTime = startTime;
+        genesisAnnouncedAt = block.timestamp;
+        emit GenesisAnnounced(startTime, block.timestamp, count);
+    }
+
+    function _requiresNotice() private view returns (bool) {
+        return block.chainid == 196 || address(launchRegistry) != address(0);
+    }
+
+    function _checkMilestone() private view returns (uint256 count) {
+        if (address(launchRegistry) == address(0)) revert InvalidLaunchRegistry();
+        count = launchRegistry.registeredCount();
+        if (count < GENESIS_BOARD_MILESTONE) revert GenesisMilestoneNotMet();
     }
 
     /// @notice Wire the materials contract once, so both entry points can set this same clock.
@@ -98,7 +155,7 @@ contract GenesisEmissionVault is Ownable {
         }
     }
 
-    function release() external returns (uint256 mining, uint256 ai) {
+    function release() external nonReentrant returns (uint256 mining, uint256 ai) {
         uint256 completed = completedEpochsAt(block.timestamp);
         if (completed <= releasedEpochs) return (0, 0);
         if (miners == address(0)) revert InvalidPools();
@@ -107,8 +164,8 @@ contract GenesisEmissionVault is Ownable {
         releasedEpochs = completed;
         mining = nextMining - priorMining;
         ai = nextAi - priorAi;
-        if (mining != 0) sil.transfer(miners, mining);
-        if (ai != 0) sil.transfer(pareto, ai);
+        if (mining != 0) IERC20(address(sil)).safeTransfer(miners, mining);
+        if (ai != 0) IERC20(address(sil)).safeTransfer(pareto, ai);
         emit Released(completed, mining, ai);
     }
 }
