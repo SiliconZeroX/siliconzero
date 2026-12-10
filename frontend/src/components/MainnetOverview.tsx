@@ -60,7 +60,7 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
   function binding(address: Address | null | undefined) {
     if (!address) return { detail: t("待核验", "Unverified"), status: "unverified" };
     return address === zeroAddress
-      ? { detail: t("尚未绑定", "Not linked"), status: "unlinked" }
+      ? { detail: t("启动时绑定", "Binds at launch"), status: "unlinked" }
       : { detail: t("已绑定", "Linked"), status: "linked" };
   }
 
@@ -126,7 +126,7 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
       <aside className="overview-aside">
         <section className="surface tool-panel" aria-label={t("主网模块", "Mainnet modules")} data-mainnet-modules>
           <SectionTitle icon={Layers3} title={t("主网模块", "Mainnet modules")}
-            description={t("查看预览入口与 Registry 的链上模块绑定。", "Open previews and inspect the modules linked to the Registry.")} />
+            description={t("核心模块已就绪，将在正式创世启动时一次性绑定主网 Registry。", "Core modules are ready and bind to the mainnet Registry once at Genesis launch.")} />
           <ul className="module-list">
             {modules.map(({ icon: Icon, title, detail, status, href }) => <li key={title} className="module-row">
               <span className="module-name"><span className="module-icon"><Icon size={14} aria-hidden="true" /></span>{title}</span>
