@@ -398,8 +398,16 @@ svg { flex: 0 0 auto; }
 .toast.info { color: #d2efff; background: #162d45; border-color: #60bfe770; }
 .toast button { background: none; color: inherit; border: 0; padding: 3px; display: grid; place-content: center; }
 .footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 26px 0 13px; padding: 13px 0 0; border-top: 1px solid var(--soft-line); color: var(--quiet); font-size: var(--type-small); }
-.footer strong { color: #dcebf7; padding-right: 5px; }
-.footer a { display: inline-flex; align-items: center; gap: 5px; color: #8cdbef; }
+.footer-brand, .footer-socials { display: flex; flex: none; align-items: center; }
+.footer-brand { gap: 9px; }
+.footer strong { color: #dcebf7; }
+.footer-socials { gap: 2px; border-inline-start: 1px solid var(--soft-line); padding-inline-start: 6px; }
+.footer-socials a { display: grid; place-items: center; inline-size: 26px; block-size: 26px; color: var(--muted); border-radius: 4px; transition: color var(--transition-optical); }
+.footer-socials a:hover, .footer-socials a:focus-visible { color: #d9f6ff; }
+.footer-socials svg { width: 16px; height: 16px; }
+.footer-status, .footer-mode-link { white-space: nowrap; }
+.footer-status-compact { display: none; }
+.footer-mode-link { display: inline-flex; flex: none; align-items: center; gap: 5px; color: #8cdbef; }
 
 .eda-market, .eda-entry {
   --eda-line: var(--soft-line);
@@ -659,7 +667,13 @@ svg { flex: 0 0 auto; }
   .listing-form > :first-child { grid-column: 1 / -1; }
   .lookup-form { grid-template-columns: minmax(0, 1fr) auto; }
   .lookup-form > :first-child { grid-column: auto; }
-  .footer { flex-wrap: wrap; }
+  .footer { gap: 6px; font-size: 11px; }
+  .footer-brand { gap: 6px; }
+  .footer-socials { gap: 0; padding-inline-start: 3px; }
+  .footer-status-full { display: none; }
+  .footer-status-compact { display: inline; }
+  .footer-mode-link { gap: 2px; }
+  .footer-mode-link svg { width: 12px; height: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0s !important; }
