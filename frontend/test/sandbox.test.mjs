@@ -238,9 +238,10 @@ test("Metal Shield consumes one item only on eligible active owned blackboxes an
   assert.equal(chipAt(recharged, chip.id).shieldUntil, expired.now + SHIELD_CHARGE_SECONDS);
   silConserved(recharged);
 
-  const afterVote = reduce(fabricated, { type: "VOTE_REDLINE", node: 4 });
-  assert.equal(chipAt(reduce(afterVote, charge), chip.id).shieldUntil, afterVote.now + SHIELD_CHARGE_SECONDS);
-  assert.equal(reduce(afterVote, { type: "COMMIT_IRIS", chipId: "bb-07", vector: 161, useTicket: true }).notice.kind, "error");
+  const restored = parseSandboxSnapshot(JSON.stringify({ ...fabricated, redline: 4 }));
+  assert.equal(restored.redline, 3);
+  assert.equal(chipAt(reduce(restored, charge), chip.id).shieldUntil, restored.now + SHIELD_CHARGE_SECONDS);
+  assert.equal(reduce(restored, { type: "COMMIT_IRIS", chipId: "bb-07", vector: 161, useTicket: true }).audits.length, 1);
 });
 
 test("IRIS shield pricing consumes two paid packs and escrows double SIL until expiration, while a free ticket bypasses both", () => {
@@ -379,14 +380,18 @@ test("loading a saved v2 demo preserves its general ledger and initializes the n
 test("old saves restore uncharged chips and keep paid shield deadlines after new saves", () => {
   let state = choose(createSandboxState(), { type: "FAUCET" }, { ...standardOrder, node: 4, gates: 16, mpw: false });
   const chip = ownerChip(state);
-  state = reduce(advance(state, 1), { type: "VOTE_REDLINE", node: 4 });
+  // Recreate an older save from when the sandbox had an adjustable boundary.
+  state = { ...advance(state, 1), redline: 4 };
+  const previousVoteTime = state.now;
   state = reduce(state, { ...standardOrder, node: 4, gates: 16, mpw: false, type: "AUTO_BUY_FAB_MATERIALS" });
   state = reduce(state, { ...standardOrder, node: 4, gates: 16, mpw: false });
   const opened = ownerChip(state);
   assert.notEqual(opened.id, chip.id);
   assert.equal(opened.blackbox, false);
-  const legacy = { ...state, chips: state.chips.map(({ blackbox: _blackbox, shieldUntil: _shield, ...entry }) => entry) };
+  const legacy = { ...state, votes: [{ node: 4, time: previousVoteTime, tokenId: state.motherboard.tokenId }],
+    chips: state.chips.map(({ blackbox: _blackbox, shieldUntil: _shield, ...entry }) => entry) };
   const restored = parseSandboxSnapshot(JSON.stringify(legacy));
+  assert.equal(restored.redline, 3);
   assert.ok(restored.chips.every(({ shieldUntil }) => shieldUntil === 0));
   assert.equal(chipAt(restored, "bb-02").blackbox, true);
   assert.equal(chipAt(restored, chip.id).blackbox, true);

@@ -19,6 +19,11 @@ export class LiveRegistryError extends Error {}
 export type LiveSnapshot = {
   blockNumber: bigint;
   registeredCount: bigint;
+  registeredWeight?: bigint;
+  miningPool?: Address;
+  dividendPool?: Address;
+  externalDividendPool?: Address;
+  arena?: Address;
   genesisState: "unconfigured" | "unscheduled" | "scheduled" | "live";
   genesisStartTime: bigint;
 };
@@ -65,30 +70,35 @@ export async function readLiveSnapshot(): Promise<LiveSnapshot> {
   if (chainId !== xLayer.id || block.number === null) throw new LiveRegistryError("The configured RPC did not return an X Layer Mainnet block.");
   const blockNumber = block.number;
   const registryContract = { address: deployment.registry, abi: test1RegistryAbi, blockNumber } as const;
-  const [registryCode, collection, registeredCount] = await Promise.all([
+  const [registryCode, collection, registeredCount, registeredWeight, miningPool, dividendPool, externalDividendPool, arena] = await Promise.all([
     client.getCode({ address: deployment.registry, blockNumber }),
     client.readContract({ ...registryContract, functionName: "collection" }),
     client.readContract({ ...registryContract, functionName: "registeredCount" }),
+    client.readContract({ ...registryContract, functionName: "totalRegisteredWeight" }).catch(() => undefined),
+    client.readContract({ ...registryContract, functionName: "miningPool" }).catch(() => undefined),
+    client.readContract({ ...registryContract, functionName: "dividendPool" }).catch(() => undefined),
+    client.readContract({ ...registryContract, functionName: "externalDividendPool" }).catch(() => undefined),
+    client.readContract({ ...registryContract, functionName: "arena" }).catch(() => undefined),
   ]);
   if (!registryCode || registryCode === "0x" || !isAddressEqual(collection, TCT1_ADDRESS)) {
     throw new LiveRegistryError("The configured registry does not match the official X Layer Test1 collection.");
   }
-  if (!deployment.genesis) return { blockNumber, registeredCount, genesisStartTime: 0n, genesisState: "unconfigured" };
+  const registryStatus = { blockNumber, registeredCount, registeredWeight, miningPool, dividendPool, externalDividendPool, arena };
+  if (!deployment.genesis) return { ...registryStatus, genesisStartTime: 0n, genesisState: "unconfigured" };
 
   const genesisContract = { address: deployment.genesis, abi: genesisClockAbi, blockNumber } as const;
-  const [genesisCode, registryMining, genesisMining, start, locked, started] = await Promise.all([
+  const [genesisCode, genesisMining, start, locked, started] = await Promise.all([
     client.getCode({ address: deployment.genesis, blockNumber }),
-    client.readContract({ ...registryContract, functionName: "miningPool" }),
     client.readContract({ ...genesisContract, functionName: "miners" }),
     client.readContract({ ...genesisContract, functionName: "genesisStartTime" }),
     client.readContract({ ...genesisContract, functionName: "genesisLocked" }),
     client.readContract({ ...genesisContract, functionName: "isGenesisLive" }),
   ]);
-  if (!genesisCode || genesisCode === "0x" || isAddressEqual(registryMining, zeroAddress)
-    || !isAddressEqual(registryMining, genesisMining)) {
+  if (!genesisCode || genesisCode === "0x" || !miningPool || isAddressEqual(miningPool, zeroAddress)
+    || !isAddressEqual(miningPool, genesisMining)) {
     throw new LiveRegistryError("The registry and Genesis vault do not match the official Test1 collection and a linked mining pool.");
   }
-  const miningContract = { address: registryMining, abi: miningConnectionsAbi, blockNumber } as const;
+  const miningContract = { address: miningPool, abi: miningConnectionsAbi, blockNumber } as const;
   const [miningGenesis, miningRegistry] = await Promise.all([
     client.readContract({ ...miningContract, functionName: "genesis" }),
     client.readContract({ ...miningContract, functionName: "registry" }),
@@ -97,7 +107,7 @@ export async function readLiveSnapshot(): Promise<LiveSnapshot> {
     || locked !== (start > 0n) || started !== (locked && block.timestamp >= start)) {
     throw new LiveRegistryError("The configured contract links or Genesis clock could not be verified.");
   }
-  return { blockNumber, registeredCount, genesisStartTime: start, genesisState: started ? "live" : locked ? "scheduled" : "unscheduled" };
+  return { ...registryStatus, genesisStartTime: start, genesisState: started ? "live" : locked ? "scheduled" : "unscheduled" };
 }
 
 export async function readLiveToken(tokenId: bigint, blockNumber: bigint): Promise<LiveToken> {

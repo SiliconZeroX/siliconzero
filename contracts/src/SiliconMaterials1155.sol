@@ -7,10 +7,15 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {GenesisEmissionVault} from "./GenesisEmissionVault.sol";
+import {SILToken} from "./SILToken.sol";
 import {IBemStaking} from "./interfaces/IProtocolAdapters.sol";
 
 interface IReforgeCredit {
     function spendMaterialCredit(address account, uint256 amount) external;
+}
+
+interface IGenesisPolVault {
+    function recordGenesisStarterPack(address asset, uint256 amount) external payable;
 }
 
 contract SiliconMaterials1155 is ERC1155, Ownable, ReentrancyGuard {
@@ -34,6 +39,7 @@ contract SiliconMaterials1155 is ERC1155, Ownable, ReentrancyGuard {
     uint256 public immutable starterOkb;
     uint256 public immutable starterBem;
     mapping(uint256 => uint256) public sold;
+    mapping(address => mapping(uint256 => uint256)) public materialRefunds;
     address public engine;
     address public arena;
 
@@ -41,6 +47,7 @@ contract SiliconMaterials1155 is ERC1155, Ownable, ReentrancyGuard {
     error Unauthorized();
     event Purchased(address indexed account, uint256 indexed materialId, uint256 price, bool usedCredit);
     event StarterPack(address indexed account, bool paidInBem);
+    event MaterialRefundReserved(address indexed account, uint256 indexed materialId, uint256 amount);
 
     constructor(
         GenesisEmissionVault emission,
@@ -121,7 +128,10 @@ contract SiliconMaterials1155 is ERC1155, Ownable, ReentrancyGuard {
         if (price > maxPrice) revert InvalidPurchase();
         sold[id]++;
         if (useReforgeCredit) IReforgeCredit(engine).spendMaterialCredit(msg.sender, price);
-        else sil.safeTransferFrom(msg.sender, mining, price);
+        else {
+            sil.safeTransferFrom(msg.sender, address(this), price);
+            SILToken(address(sil)).burn(price);
+        }
         _mint(msg.sender, id, 1, "");
         emit Purchased(msg.sender, id, price, useReforgeCredit);
     }
@@ -130,11 +140,13 @@ contract SiliconMaterials1155 is ERC1155, Ownable, ReentrancyGuard {
         if (!isGenesisLive() || block.timestamp - genesisStartTime() >= 7 days) revert InvalidPurchase();
         if (payBem) {
             if (msg.value != 0 || starterBem == 0 || address(bem) == address(0)) revert InvalidPurchase();
+            uint256 beforeBalance = bem.balanceOf(externalVault);
             bem.safeTransferFrom(msg.sender, externalVault, starterBem);
+            if (bem.balanceOf(externalVault) - beforeBalance != starterBem) revert InvalidPurchase();
+            IGenesisPolVault(externalVault).recordGenesisStarterPack(address(bem), starterBem);
         } else {
             if (starterOkb == 0 || msg.value != starterOkb) revert InvalidPurchase();
-            (bool ok,) = externalVault.call{value: msg.value}("");
-            if (!ok) revert InvalidPurchase();
+            IGenesisPolVault(externalVault).recordGenesisStarterPack{value: msg.value}(address(0), starterOkb);
         }
         uint256[] memory ids = new uint256[](2);
         uint256[] memory amounts = new uint256[](2);
@@ -164,13 +176,42 @@ contract SiliconMaterials1155 is ERC1155, Ownable, ReentrancyGuard {
 
     function mintScrap(address account) external {
         if (msg.sender != engine) revert Unauthorized();
-        _mint(account, SCRAP, 1, "");
+        _returnMaterial(account, SCRAP, 1);
     }
 
     function restoreFabrication(address account, uint256 cells, uint256 masks, bool calibrated) external {
         if (msg.sender != engine) revert Unauthorized();
-        _mint(account, STANDARD_CELL, cells, "");
-        _mint(account, PHOTO_MASK, masks, "");
-        if (calibrated) _mint(account, EDA_CALIB, 1, "");
+        _returnMaterial(account, STANDARD_CELL, cells);
+        _returnMaterial(account, PHOTO_MASK, masks);
+        if (calibrated) _returnMaterial(account, EDA_CALIB, 1);
+    }
+
+    function restoreFailedMasks(address account, uint256 masks) external {
+        if (msg.sender != engine) revert Unauthorized();
+        _returnMaterial(account, PHOTO_MASK, masks);
+    }
+
+    /// @notice Restore one probe reserved by an audit whose certified entropy was unavailable.
+    function restoreProbe(address account) external {
+        if (msg.sender != arena) revert Unauthorized();
+        _returnMaterial(account, HIGH_VOLTAGE_PROBE, 1);
+    }
+
+    /// @notice Claim refunded materials to a recipient that can accept ERC-1155 tokens.
+    function claimMaterialRefund(uint256 id, address recipient) external nonReentrant {
+        uint256 amount = materialRefunds[msg.sender][id];
+        if (recipient == address(0) || amount == 0) revert InvalidPurchase();
+        delete materialRefunds[msg.sender][id];
+        _mint(recipient, id, amount, "");
+    }
+
+    function _returnMaterial(address account, uint256 id, uint256 amount) private {
+        // Contract owners can decline ERC-1155 callbacks. A pull credit lets Fab always release their slot.
+        if (account.code.length == 0) {
+            _mint(account, id, amount, "");
+        } else {
+            materialRefunds[account][id] += amount;
+            emit MaterialRefundReserved(account, id, amount);
+        }
     }
 }

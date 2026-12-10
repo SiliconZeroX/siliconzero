@@ -168,7 +168,6 @@ export interface SandboxState {
   wallet: Actor;
   milestones: SandboxMilestones;
   rentalCount: number;
-  votes: { tokenId: number; node: number; time: number }[];
   bountyReceipts: { pointId: string; amount: number; reference: string }[];
   externalBEM: number;
   faucets: number;
@@ -194,8 +193,7 @@ export type SandboxAction =
   | { type: "ROUTE_BOUNTY"; pointId: string }
   | { type: "SET_MPW"; open: boolean; feeBps: number }
   | { type: "BUY_BLUEPRINT"; blueprintId: string }
-  | { type: "LIST_BLUEPRINT"; pointId: string; price: number }
-  | { type: "VOTE_REDLINE"; node: number };
+  | { type: "LIST_BLUEPRINT"; pointId: string; price: number };
 
 type InternalAction = SandboxAction | { type: "TICK"; time: number } | { type: "RESTORE"; state: SandboxState };
 
@@ -291,7 +289,7 @@ export function createSandboxState(now = FIXTURE_TIME): SandboxState {
     ],
     points,
     logs: [{ id: "genesis", time: now, type: "GENESIS", detail: `Sandbox initialized · synthetic Test1 motherboard #${String(PERSONAL_TEST1_ID).padStart(4, "0")} activated.` }],
-    notice: null, audits: [], vesting: [], wallet: "operator", milestones: { ...INITIAL_MILESTONES }, rentalCount: 0, votes: [],
+    notice: null, audits: [], vesting: [], wallet: "operator", milestones: { ...INITIAL_MILESTONES }, rentalCount: 0,
     bountyReceipts: [], externalBEM: 40, faucets: 0, sequence: 1,
   };
   state.hashrate = operatorHashrate(state);
@@ -1001,13 +999,6 @@ export function sandboxReducer(previous: SandboxState, action: InternalAction): 
       return buyBlueprint(previous, state, action.blueprintId);
     case "LIST_BLUEPRINT":
       return listBlueprint(previous, state, action.pointId, action.price);
-    case "VOTE_REDLINE":
-      if (!isBoardActive(state) || board.owner !== state.wallet) return invalid(previous, "Activate your motherboard to vote in the one-board sandbox council.");
-      if (!NODES[action.node] || action.node !== state.redline + 1) return invalid(previous, "Vote for the next adjacent node on the manufacturing ladder.");
-      state.redline = action.node;
-      state.votes.push({ node: action.node, tokenId: board.tokenId, time: state.now });
-      journal(state, "REDLINE VOTE", `The one-board sandbox council migrated the Open-Silicon redline to ${NODES[action.node].title}.`);
-      return result(state, `Open-Silicon redline migrated to ${NODES[action.node].title}.`);
     case "DISTRIBUTE_VAULT":
       return distributeVault(previous, state);
     case "CLAIM_DIVIDENDS":
@@ -1039,7 +1030,7 @@ export function makeDewebManifest(state: SandboxState) {
 }
 
 export function parseSandboxSnapshot(raw: string): SandboxState | null {
-  const cached = JSON.parse(raw) as SandboxState | null;
+  const cached = JSON.parse(raw) as (SandboxState & { votes?: { node: number; time: number }[] }) | null;
   if (!cached || !Array.isArray(cached.chips) || !Array.isArray(cached.points) || !Array.isArray(cached.bountyReceipts) ||
     !Number.isSafeInteger(cached.now) || !Number.isSafeInteger(cached.wallTime) ||
     !Number.isSafeInteger(cached.startedAt) || cached.startedAt > cached.now ||
@@ -1057,26 +1048,26 @@ export function parseSandboxSnapshot(raw: string): SandboxState | null {
     if (![credits.SIL, credits.OKB, credits.BEM].every((amount) => Number.isFinite(amount) && amount >= 0)) return null;
     mpwRentalCredits[id] = credits;
   }
+  const { votes, ...ledger } = cached;
+  const legacyVotes = Array.isArray(votes) ? votes : [];
+  const lastRedline = Number.isInteger(ledger.redline) && NODES[ledger.redline] ? ledger.redline : INITIAL_OPEN_REDLINE;
   const chips = cached.chips.map((chip) => ({
     ...chip,
     mpwBoardId: chip.mpwBoardId ?? (chip.mpw ? OWNED_MPW_BOARD_ID : null),
     // Older snapshots stored the node and vote history but no fabrication-time flag.
-    blackbox: chip.blackbox ?? (chip.id === "bb-07" || chip.id === "bb-02" || chip.node > cached.redline ||
-      (cached.votes ?? []).some(({ node, time }) => node === chip.node && time > chip.createdAt)),
+    blackbox: chip.blackbox ?? (chip.id === "bb-07" || chip.id === "bb-02" || chip.node > lastRedline ||
+      legacyVotes.some(({ node, time }) => node === chip.node && time > chip.createdAt)),
     shieldUntil: Number.isSafeInteger(chip.shieldUntil) && chip.shieldUntil > 0 ? chip.shieldUntil : 0,
   }));
   // The earlier personal sample used #0421. Keep its mounts and credit under the personal fixture.
   const movePersonalId = cached.motherboard.tokenId === PREVIOUS_PERSONAL_TEST1_ID;
   const motherboard = movePersonalId ? { ...cached.motherboard, tokenId: PERSONAL_TEST1_ID } : cached.motherboard;
-  const votes = movePersonalId ? cached.votes.map((vote) => ({
-    ...vote, tokenId: vote.tokenId === PREVIOUS_PERSONAL_TEST1_ID ? PERSONAL_TEST1_ID : vote.tokenId,
-  })) : cached.votes;
   const milestones = { ...INITIAL_MILESTONES };
   for (const key of Object.keys(milestones) as (keyof SandboxMilestones)[]) {
     milestones[key] = cached.milestones?.[key] === true;
   }
   return {
-    ...cached, motherboard, votes, chips, mpwRentalCredits, tct1DividendPool, tct1DividendPending, milestones,
+    ...ledger, redline: INITIAL_OPEN_REDLINE, motherboard, chips, mpwRentalCredits, tct1DividendPool, tct1DividendPending, milestones,
     rentalCount: occupiedMpwSlots({ chips }, OWNED_MPW_BOARD_ID),
   };
 }

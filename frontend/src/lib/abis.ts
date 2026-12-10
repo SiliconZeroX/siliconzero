@@ -11,8 +11,11 @@ export const tapeCodeTest1Abi = parseAbi([
 
 export const test1RegistryAbi = parseAbi([
   "function activeHolder(uint256 tokenId) view returns (address)",
+  "function arena() view returns (address)",
   "function collection() view returns (address)",
   "function deploymentBlock() view returns (uint256)",
+  "function dividendPool() view returns (address)",
+  "function externalDividendPool() view returns (address)",
   "function genesisHashrate(uint256 tokenId) view returns (uint256)",
   "function miningPool() view returns (address)",
   "function mpwInfo(uint256 tokenId) view returns (address holder, uint8 slots, uint16 yieldBps, uint16 feeBps, bool open)",
@@ -21,6 +24,7 @@ export const test1RegistryAbi = parseAbi([
   "function softStake(uint256 tokenId)",
   "function setMpwConfig(uint256 tokenId, bool open, uint16 feeBps)",
   "function tierOf(uint256 tokenId) view returns (uint8)",
+  "function totalRegisteredWeight() view returns (uint256)",
 ]);
 
 export const test1TransferEvent = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 indexed tokenId)");
