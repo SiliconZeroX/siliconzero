@@ -14,7 +14,7 @@ import { LiveFabricationPanel } from "./LiveFabricationPanel";
 import { LiveIrisPanel } from "./LiveIrisPanel";
 import { LiveLithoPreview } from "./LiveLithoPreview";
 import { LiveMaterialsPanel } from "./LiveMaterialsPanel";
-import { LiveParetoPanel } from "./LiveParetoPanel";
+import { LiveParetoPanel, TapeSwarmEligibilityBadge } from "./LiveParetoPanel";
 import { TapeNetlistProof } from "./TapeNetlistProof";
 import { SectionTitle, shortAddress, Stat } from "./ui";
 import type { usePrelaunchWallet } from "./usePrelaunchWallet";
@@ -197,6 +197,7 @@ export function MainnetModule({ module, registryOnline = false, blockNumber, sel
             ? t("租赁条款读取主网登记。良率与 SIL 含金率为协议设计参考。", "Rental terms come from the mainnet Registry. Yield and SIL backing figures are protocol design references.")
             : t(description[0], description[1])}</p>
           <div className="flex flex-wrap items-center gap-2"><span className="mode-tag amber-tag">{unavailable}</span>
+            {module === "pqc" && <TapeSwarmEligibilityBadge />}
             {!hasMpwSelection && <a className="button button-secondary" href={`?demo=1#${demoRoute}`}><FlaskConical size={15} aria-hidden="true" />{t("在评委沙盒体验", "Try in the Judge Sandbox")}<ArrowUpRight size={14} aria-hidden="true" /></a>}
           </div>
           {wallet && (module === "litho" || module === "iris") && <WalletButtons wallet={wallet} live={false} />}
