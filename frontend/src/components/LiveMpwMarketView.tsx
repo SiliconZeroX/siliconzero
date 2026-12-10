@@ -8,6 +8,7 @@ import { type LiveMpwListing, type LiveMpwMarketSnapshot, readLiveMpwMarket } fr
 import { parseTest1TokenId } from "@/lib/prelaunchClient";
 import { TIERS } from "@/lib/protocolMath";
 import { mpwRentHref } from "@/lib/workbenchRoute";
+import { MainnetMpwProtocolPreview } from "./MainnetMpwProtocolPreview";
 import { formatMpwBoardId, type MpwListingSummary } from "./MpwListingCards";
 import { Empty, fmt, SectionTitle, Stat } from "./ui";
 
@@ -26,7 +27,7 @@ export function liveMpwListingSummary(listing: LiveMpwListing): MpwListingSummar
   };
 }
 
-export function LiveMpwMarketView({ blockNumber }: { blockNumber?: bigint }) {
+export function LiveMpwMarketView({ blockNumber, genesisLive = false }: { blockNumber?: bigint; genesisLive?: boolean }) {
   const { locale, t } = useLocale();
   const [market, setMarket] = useState<LiveMpwMarketSnapshot>();
   const [loading, setLoading] = useState(liveDeploymentConfigured);
@@ -73,7 +74,7 @@ export function LiveMpwMarketView({ blockNumber }: { blockNumber?: bigint }) {
   const listed = market?.listings.slice(0, visibleCount).map(liveMpwListingSummary) ?? [];
   const scannedBlock = market?.blockNumber ?? blockNumber;
   const numberLocale = locale === "zh" ? "zh-CN" : "en-US";
-  return <section className="surface tool-panel" aria-busy={loading}>
+  const marketPanel = <section className="surface tool-panel" aria-busy={loading}>
     <SectionTitle icon={CircuitBoard} title={t("主网 MPW 母板挂牌", "Mainnet MPW motherboard listings")} description={t("核验公开外租的 Test1 母板及当前条款。", "Verify Test1 motherboards listed for rent and inspect their terms.")} action={liveDeploymentConfigured ? <button type="button" className="button button-secondary" disabled={loading} onClick={() => void load()}><RefreshCw size={15} aria-hidden="true" />{t("刷新挂牌", "Refresh listings")}</button> : undefined} />
     {!liveDeploymentConfigured && <>
       <Empty>{t("主网 Registry 待配置", "Mainnet registry configuration pending")}</Empty>
@@ -122,4 +123,8 @@ export function LiveMpwMarketView({ blockNumber }: { blockNumber?: bigint }) {
       </>}
     </>}
   </section>;
+  return <div className="view-stack">
+    {marketPanel}
+    <MainnetMpwProtocolPreview genesisLive={genesisLive} />
+  </div>;
 }

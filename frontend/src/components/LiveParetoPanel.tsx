@@ -4,7 +4,6 @@ import { ArrowUpRight, Binary, FileCheck2, RefreshCw } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { formatUnits, isAddressEqual, isHex, type Address, type Hash } from "viem";
 import { xLayer } from "@/config/chains";
-import { EDA_TRACKS } from "@/lib/edaBounty";
 import {
   type LiveBlueprint, type LiveMulDesign, type LiveParetoAction, type LiveParetoFrontier, type LivePurchaseQuote,
   liveParetoConfigured, MAX_MUL_NETLIST_BYTES, parseBlueprintPrice, parseMulNetlist,
@@ -18,54 +17,7 @@ import type { usePrelaunchWallet } from "./usePrelaunchWallet";
 type Wallet = ReturnType<typeof usePrelaunchWallet>;
 type Notice = "failed" | "declined" | "walletBusy" | "confirmed" | "pending";
 const explorer = xLayer.blockExplorers.default.url;
-const oklink = "https://www.oklink.com/x-layer/evm/address";
-const tapeSwarmEligibility = "0x522f5CcF6c8D16e840AD064b221972DA56762053";
 const pendingKey = "siliconzero-live-pareto-pending";
-
-export function TapeSwarmEligibilityBadge() {
-  const { t } = useLocale();
-  return <a className="inline-flex min-w-0 max-w-full items-center gap-2 rounded-md border border-emerald-300/20 px-2.5 py-1 text-xs text-emerald-200 hover:underline"
-    href={`${oklink}/${tapeSwarmEligibility}/contract`} target="_blank" rel="noreferrer">
-    <i className="status-dot green" aria-hidden="true" />
-    <span>{t("TapeSwarm 资格适配器 · 主网已验真", "TapeSwarm Eligibility · Verified on Mainnet")}</span>
-    <ArrowUpRight size={13} aria-hidden="true" />
-  </a>;
-}
-
-function PqcInfrastructure() {
-  const { t } = useLocale();
-  const [mul, aes] = EDA_TRACKS;
-  const items = [
-    { ...mul, detail: t("已注册 · 1,024 组输入穷举", "Registered · Exhaustive verification of 1,024 inputs") },
-    { ...aes, detail: t("已注册 · 256 位并行穷举", "Registered · 256-bit parallel exhaustive verification") },
-    { label: "TapeSwarmBemEligibility", address: tapeSwarmEligibility,
-      detail: t("已验真 · 对接 BEM 质押与蜂巢任务", "Verified · Connects BEM staking and swarm tasks") },
-  ];
-
-  return <div data-pqc-infrastructure>
-    <ul className="divide-y divide-slate-700/60 border-y border-slate-700/60" aria-label={t("主网基础设施", "Mainnet infrastructure")}>
-      {items.map(({ label, address, detail }) => <li key={address} className="space-y-1 py-3">
-        <a className="flex min-w-0 items-start justify-between gap-3 rounded-sm hover:underline"
-          href={`${oklink}/${address}/contract`} target="_blank" rel="noreferrer">
-          <span className="min-w-0">
-            <strong className="block break-words text-sm font-semibold text-slate-100">{label}</strong>
-            <span className="block break-all font-mono text-xs text-cyan-200">{address}</span>
-          </span>
-          <ArrowUpRight className="mt-1 text-slate-400" size={15} aria-hidden="true" />
-        </a>
-        <p className="flex items-start gap-2 text-xs text-slate-300"><i className="status-dot green mt-1.5" aria-hidden="true" />{detail}</p>
-      </li>)}
-    </ul>
-    <p className="mt-3 text-sm text-slate-300">{t(
-      "PoAD 奖励池与三维帕累托结算将在正式创世启动时绑定；现可直连主网验证器只读验算，或在评委沙盒体验完整三维前沿。",
-      "The PoAD reward pool and 3D Pareto settlement will be linked at Genesis launch. Use the mainnet verifiers for read-only checks now, or explore the full 3D frontier in the judge sandbox.",
-    )}</p>
-    <div className="inline-actions mt-3">
-      <a className="button button-secondary" href="#eda">{t("EDA 悬赏", "EDA Bounties")}<ArrowUpRight size={14} aria-hidden="true" /></a>
-      <a className="button button-secondary" href="?demo=1#pqc">{t("评委沙盒", "Judge Sandbox")}<ArrowUpRight size={14} aria-hidden="true" /></a>
-    </div>
-  </div>;
-}
 
 function readPending(): Hash | undefined {
   try {
@@ -271,7 +223,7 @@ export function LiveParetoPanel({ mode, wallet }: { mode: "pqc" | "ip"; wallet?:
         ? (liveParetoConfigured ? t("PoD Mul4×6 验证 1,024 组输入，并记录门数、深度和面积。", "PoD Mul4×6 verifies 1,024 input combinations and records gates, depth, and area.") : undefined)
         : t("已核验设计的作者可在链上报价。创世启动、钱包持有足量 SIL 后，可购买已挂牌的许可。", "Authors of verified designs can set an on-chain price. Once Genesis is active, a wallet with enough SIL can buy a listed license.")}
       action={liveParetoConfigured && <button type="button" className="button button-secondary" onClick={() => void refresh()} disabled={reading || sending}><RefreshCw size={14} aria-hidden="true" />{t("刷新", "Refresh")}</button>} />
-    {!liveParetoConfigured ? (mode === "pqc" ? <PqcInfrastructure /> : <Empty>{t("当前主网尚未接入 PoAD 合约。", "The PoAD contract is pending mainnet integration.")}</Empty>)
+    {!liveParetoConfigured ? <Empty>{t("当前主网尚未接入 PoAD 合约。", "The PoAD contract is pending mainnet integration.")}</Empty>
       : reading && !frontier ? <p role="status" className="quiet">{t("正在核验主网合约并读取前沿。", "Verifying mainnet contracts and reading the frontier.")}</p>
       : unavailable ? <Empty>{t("暂未核验 PoAD 合约连接。请刷新后重试。", "PoAD contract links could not be verified. Refresh and retry.")}</Empty>
       : frontier && !frontier.mulVerifier ? <Empty>{t("PoD Mul4×6 验证器待核验。", "The PoD Mul4×6 verifier awaits verification.")}</Empty>
@@ -319,6 +271,5 @@ export function LiveParetoPanel({ mode, wallet }: { mode: "pqc" | "ip"; wallet?:
             </li>)}
           </ul>}
       </>}
-    {mode === "pqc" && liveParetoConfigured && <p className="quiet mt-3 text-sm">{t("Dilithium / NTT、极简签名器和 EVM Gas 赛道的主网验证待接入。", "Mainnet verification for Dilithium / NTT, Minimal Signer, and EVM Gas is pending integration.")}</p>}
   </section>;
 }

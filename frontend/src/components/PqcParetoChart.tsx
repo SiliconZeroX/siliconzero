@@ -83,10 +83,11 @@ interface ChartProps {
   points: readonly Point[];
   trackId?: TrackId;
   detailed?: boolean;
+  referenceOnly?: boolean;
 }
 
 function sameChartData(previous: ChartProps, next: ChartProps) {
-  if (previous.trackId !== next.trackId || previous.detailed !== next.detailed || previous.points.length !== next.points.length) {
+  if (previous.trackId !== next.trackId || previous.detailed !== next.detailed || previous.referenceOnly !== next.referenceOnly || previous.points.length !== next.points.length) {
     return false;
   }
   return previous.points.every((point, index) => {
@@ -96,7 +97,7 @@ function sameChartData(previous: ChartProps, next: ChartProps) {
   });
 }
 
-export const PqcParetoChart = memo(function PqcParetoChart({ points, trackId = "pqc", detailed = false }: ChartProps) {
+export const PqcParetoChart = memo(function PqcParetoChart({ points, trackId = "pqc", detailed = false, referenceOnly = false }: ChartProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const { t } = useLocale();
   const { benchmarks, frontier, lead } = useMemo(() => {
@@ -186,7 +187,10 @@ export const PqcParetoChart = memo(function PqcParetoChart({ points, trackId = "
   return (
     <figure className={styles.figure}>
       <div className={`pareto-chart ${styles.plot}`}>
-        <canvas ref={canvas} role="img" aria-label={t(
+        <canvas ref={canvas} role="img" aria-label={referenceOnly ? t(
+          `帕累托图包含 ${benchmarks.length} 个参考样例，横轴为门数，纵轴为深度，气泡大小表示面积。`,
+          `Pareto plot with ${benchmarks.length} reference fixtures. The horizontal axis is gate count, the vertical axis is depth, and bubble size represents area.`,
+        ) : t(
           `帕累托图包含 ${benchmarks.length} 个参考样例和 ${points.length} 条沙盒账本记录，展示逻辑门数、深度和气泡面积。`,
           `Pareto plot with ${benchmarks.length} reference fixtures and ${points.length} sandbox ledger records. Bubble size represents circuit area.`,
         )} />
@@ -195,9 +199,11 @@ export const PqcParetoChart = memo(function PqcParetoChart({ points, trackId = "
         {detailed && <ul className={styles.legend} aria-label={t("图例", "Chart legend")}>
           <li><i className={styles.frontier} />{t("参考前沿", "Reference frontier")}</li>
           <li><i className={styles.benchmark} />{t("参考样例", "Reference fixture")}</li>
-          <li><i className={styles.baseline} />{t("沙盒基准", "Sandbox baseline")}</li>
-          <li><i className={styles.submission} />{t("账本提交", "Ledger submission")}</li>
-          <li><i className={styles.superseded} />{t("已替代", "Superseded")}</li>
+          {!referenceOnly && <>
+            <li><i className={styles.baseline} />{t("沙盒基准", "Sandbox baseline")}</li>
+            <li><i className={styles.submission} />{t("账本提交", "Ledger submission")}</li>
+            <li><i className={styles.superseded} />{t("已替代", "Superseded")}</li>
+          </>}
           <li>{t("气泡大小 · 面积", "Bubble size · area")}</li>
         </ul>}
         <span>{t(`${benchmarks.length} 个历史基准示意样例 · 仅供参考`, `${benchmarks.length} illustrative historical benchmarks · reference only`)}</span>
