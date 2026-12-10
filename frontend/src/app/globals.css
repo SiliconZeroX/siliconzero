@@ -323,6 +323,73 @@ svg { flex: 0 0 auto; }
 .footer strong { color: #dcebf7; padding-right: 5px; }
 .footer a { display: inline-flex; align-items: center; gap: 5px; color: #8cdbef; }
 
+.eda-market {
+  --eda-line: #5797b345;
+  --eda-muted: #9ab1c4;
+}
+.eda-market > *, .eda-entry > * { min-width: 0; }
+.eda-market .eda-heading { margin-block: 12px 2px; }
+.eda-heading .mode-tag { color: #98ebf6; border-color: #5bbed15e; }
+.eda-entry {
+  margin-block: 14px 16px;
+  padding: 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  border-color: #5797b353;
+  background: radial-gradient(ellipse at top left, #102e43, transparent 68%), var(--surface);
+}
+.eda-entry .section-head, .eda-open-soon .section-head { margin: 0; }
+.eda-track-grid, .eda-demo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.eda-tracks-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.eda-tracks-heading h2 { color: #eaf4fb; font-size: 15px; font-weight: 650; }
+.eda-track-card, .eda-console, .eda-open-soon { padding: 16px; border-color: var(--eda-line); background: #0b1724; }
+.eda-track-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.eda-track-title h3 { color: #f2f9fd; font-size: 15px; font-weight: 650; }
+.eda-track-title .section-icon { width: 30px; height: 30px; }
+.eda-live { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; color: #a1efcf; font-size: 11px; }
+.eda-track-card p, .eda-note, .eda-mechanism p, .eda-receipt p { color: var(--eda-muted); font-size: 12px; line-height: 1.55; }
+.eda-track-card p { margin-block: 10px; }
+.eda-link { display: inline-flex; min-width: 0; align-items: center; gap: 5px; color: #9cecf6; font-size: 12px; }
+.eda-link:hover { color: #e2fdff; }
+.eda-link svg { flex: none; }
+.eda-address { max-width: 100%; }
+.eda-address code, .eda-commit code, .eda-receipt code { overflow-wrap: anywhere; }
+.eda-mechanism { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 14px; border-color: var(--eda-line); }
+.eda-mechanism article + article { border-left: 1px solid var(--eda-line); padding-left: 12px; }
+.eda-mechanism svg { color: #76d7e9; margin-bottom: 6px; }
+.eda-mechanism h3 { color: #e7f2f7; margin-bottom: 4px; font-size: 12px; font-weight: 650; }
+.eda-form, .eda-flow { display: grid; gap: 12px; align-content: start; }
+.eda-form > button { justify-self: start; }
+.eda-fields { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.eda-fields.eda-limits { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.eda-form .field select { color-scheme: dark; }
+.eda-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.eda-commit { padding: 9px; border: 1px solid var(--eda-line); border-radius: 6px; font-size: 11px; }
+.eda-commit span { display: block; color: var(--eda-muted); margin-bottom: 3px; }
+.eda-commit code, .eda-receipt code { color: #bfe8f3; font-size: 11px; }
+.eda-ledger { display: grid; gap: 8px; margin-top: 14px; }
+.eda-ledger div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--eda-line); }
+.eda-ledger dt { color: var(--eda-muted); }
+.eda-ledger dd { color: #f0f7ff; }
+.eda-payouts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.eda-payouts > div { min-width: 0; padding: 12px; border: 1px solid var(--eda-line); border-radius: 7px; background: #102333; }
+.eda-payouts > div > span, .eda-payouts > div > small { display: block; color: var(--eda-muted); font-size: 11px; }
+.eda-payouts strong { display: block; overflow-wrap: anywhere; color: #9ef3cf; font-size: 20px; margin-block: 4px; }
+.eda-payouts .eda-receipt { grid-column: 1 / -1; display: grid; gap: 4px; }
+.eda-payouts .eda-receipt > span, .eda-refund { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; color: #9ef3cf; }
+.eda-receipt a { justify-self: start; }
+@media (max-width: 810px) {
+  .eda-demo-grid { grid-template-columns: minmax(0, 1fr); }
+  .eda-mechanism { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .eda-mechanism article:nth-child(3) { border-left: 0; padding-left: 0; }
+}
+@media (max-width: 550px) {
+  .eda-track-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (max-width: 1250px) {
   .nav-inner { gap: 10px; padding-inline: 22px; }
   .nav-tabs a { padding-inline: 8px; gap: 5px; }

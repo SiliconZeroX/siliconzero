@@ -1,4 +1,4 @@
-const sandboxRoutes = ["overview", "litho", "iris", "pqc", "mpw"] as const;
+const sandboxRoutes = ["overview", "litho", "iris", "pqc", "mpw", "eda"] as const;
 const mainnetSections = [...sandboxRoutes, "ip"] as const;
 
 export type SandboxRoute = typeof sandboxRoutes[number];

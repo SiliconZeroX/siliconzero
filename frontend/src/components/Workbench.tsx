@@ -1,14 +1,16 @@
 "use client";
 
 import { Activity, ArrowRight, ArrowUpRight, CircleCheck, CircleX, Clock3, FlaskConical, Info, RotateCcw, X, Zap } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useReducer, useState } from "react";
 import { liveDeploymentConfigured } from "@/config/prelaunch";
+import { edaDemoReducer, initialEdaDemoState } from "@/lib/edaBounty";
 import { useLocale } from "@/lib/locale";
 import { DAY, isBoardActive, nextHalvingSeconds } from "@/lib/protocolMath";
 import { type SandboxAction, useSandboxStore } from "@/lib/sandboxStore";
 import { sandboxNoticeText } from "@/lib/sandboxText";
 import type { NetlistProof } from "@/lib/tapeNetlist";
 import { isExplicitJudgeDemo, readMpwBoardId, resolveMainnetSection, resolveWorkbenchRoute, type MainnetSection, type SandboxRoute } from "@/lib/workbenchRoute";
+import { EdaBountyEntry, EdaBountyMarket } from "./EdaBountyMarket";
 import { GdsMicroscopeCanvas } from "./GdsMicroscopeCanvas";
 import { IrisHuntPanel, IrisHuntView, type IrisMode } from "./IrisHuntPanel";
 import { KpiStrip } from "./KpiStrip";
@@ -110,7 +112,8 @@ function XLayerWorkbench({ section, selectedBoardId }: { section: MainnetSection
         {section === "overview" && <div id="live-rewards" className="proof-anchor mt-4"><LiveRewardsPanel wallet={wallet} /></div>}
       </div>
       {section === "mpw" && <LiveMpwMarketView blockNumber={registry.snapshot?.blockNumber} />}
-      {section !== "overview" && section !== "mpw" && <MainnetModule key={section} module={section}
+      {section === "eda" && <EdaBountyMarket />}
+      {section !== "overview" && section !== "mpw" && section !== "eda" && <MainnetModule key={section} module={section}
         registryOnline={Boolean(registry.snapshot)}
         blockNumber={registry.snapshot?.blockNumber}
         arena={registry.snapshot?.arena}
@@ -139,6 +142,7 @@ function SandboxWorkbench({ route, judgeDemo, selectedBoardId, focusSettlement, 
   const [verifiedDesign, setVerifiedDesign] = useState<{ tokenId: string; gates: number; nand: number; depth: number; title: string; selection: number }>();
   const [showVerifiedDie, setShowVerifiedDie] = useState(false);
   const [fabLogBeforeSubmit, setFabLogBeforeSubmit] = useState<string | null>(null);
+  const [edaState, dispatchEda] = useReducer(edaDemoReducer, initialEdaDemoState);
 
   function rememberTapeCode(proof: NetlistProof) {
     setShowVerifiedDie(true);
@@ -246,9 +250,11 @@ function SandboxWorkbench({ route, judgeDemo, selectedBoardId, focusSettlement, 
             <IrisHuntPanel state={state} open={startAudit} />
           </aside>
         </div>
+        <EdaBountyEntry sandbox />
         <SandboxActivity {...details} />
       </>}
-      {route !== "overview" && <>
+      {route === "eda" && <EdaBountyMarket demo={{ state: edaState, dispatch: dispatchEda }} />}
+      {route !== "overview" && route !== "eda" && <>
         <section className="page-heading">
           <div>
             <div className="page-status">

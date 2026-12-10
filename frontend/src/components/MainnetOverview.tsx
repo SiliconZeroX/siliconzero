@@ -4,6 +4,7 @@ import { type Address, zeroAddress } from "viem";
 import { parseGenesisTimestamp } from "@/lib/launchPreview";
 import { useLocale } from "@/lib/locale";
 import type { LiveSnapshot } from "@/lib/prelaunchClient";
+import { EdaBountyEntry } from "./EdaBountyMarket";
 import { GdsMicroscopeCanvas } from "./GdsMicroscopeCanvas";
 import { ActivationProgress, type ActivationSource } from "./LaunchBanner";
 import { Metric, SectionTitle } from "./ui";
@@ -135,5 +136,6 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
         </section>
       </aside>
     </div>
+    <EdaBountyEntry />
   </div>;
 }

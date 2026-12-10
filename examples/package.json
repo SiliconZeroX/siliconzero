@@ -1,0 +1,14 @@
+{
+  "name": "siliconzero-examples",
+  "version": "1.2.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node fetch-drand-quicknet.mjs --self-test && node iris-witness-solver.mjs --self-test && node eda-bounty-submitter.mjs --self-test"
+  },
+  "dependencies": {
+    "viem": "2.49.3"
+  }
+}
