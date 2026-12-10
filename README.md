@@ -1,6 +1,6 @@
 # SiliconZero · TapeOut Accelerate
 
-SiliconZero verifies TapeCode-Test1 circuits on X Layer and turns measured gate counts into chip fabrication quotes. Test1 holders can pre-activate their boards on mainnet. Judges can explore fabrication, IRIS audits, and circuit optimization in a wallet-free sandbox.
+SiliconZero verifies TapeCode-Test1 circuits on X Layer and turns measured gate counts into chip fabrication quotes. Test1 holders can pre-activate their boards on mainnet. Judges can explore fabrication, IRIS audits, circuit optimization and EDA bounties in a wallet-free sandbox.
 
 ## Review links
 
@@ -9,7 +9,9 @@ SiliconZero verifies TapeCode-Test1 circuits on X Layer and turns measured gate 
 | Live Mainnet | [X Layer pre-activation](https://siliconzero.xyz/) |
 | Wallet-free Judge Sandbox | [Open the interactive demo](https://siliconzero.xyz/?demo=1) |
 | Demo Video | YouTube (primary link pending) · [1080p MP4 mirror (2:43)](https://siliconzero.xyz/SiliconZero-Demo-1080p.mp4) |
-| Whitepaper v1.0 | [Chinese PDF](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.0-ZH.pdf) · [English PDF](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.0-EN.pdf) |
+| Whitepaper v1.2 | [Chinese PDF](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.2-ZH.pdf) · [English PDF](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.2-EN.pdf) |
+| Whitepaper v1.0 archive | [Chinese PDF](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.0-ZH.pdf) · [English PDF](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.0-EN.pdf) |
+| EDA Bounties | [Mainnet verifier tracks](https://siliconzero.xyz/#eda) · [Wallet-free bounty demo](https://siliconzero.xyz/?demo=1#eda) |
 
 ## X Layer Mainnet (Chain ID 196) Deployments
 
@@ -41,7 +43,7 @@ The [Quicknet deployment review](docs/SiliconZero-Quicknet-Deployment-Review.md)
 - **TAP-721 soft-staking.** The Registry checks current ERC-721 ownership, records activation weight and lets holders set MPW terms. The Test1 NFT stays in its owner's wallet with zero lockup. The pre-launch adapter supplies a neutral registration score.
 - **Verifiable netlists.** The browser reads `ownerOf` and `tokenURI` on X Layer, checks the TapeRelay netlist bytes against the SHA-256 digest in the metadata, and evaluates a TAP-02 circuit beat. Try Test1 `#421` for 100 NAND gates and logic depth 10.
 - **Fabrication and IRIS.** The open process nodes are fixed at 180nm, 130nm, 55nm and 25nm. The 7nm and 2nm nodes use blackbox licensing and a public, wallet-bound hash challenge. An active Metal Shield doubles the paid audit's pack and fee requirements.
-- **EDA Bounty Market.** Sponsors can escrow OKB or BEM and set gate, depth and area-proxy targets for verified Mul4×6 and AES S-Box netlists. A valid first reveal pays 85% to the solver and sends 15% to the POL vault. The AES verifier checks every input byte in one traversal of the circuit.
+- **EDA Bounty Market.** The wallet-free sandbox demonstrates OKB/BEM escrow and the one-block commit–reveal workflow. The first verified design that meets the targets pays 85% to the solver and 15% to the POL vault. The vault allocates ordinary external revenue 50% to SIL buyback and burn, 30% to permanent liquidity and 20% to active Test1 holders. Unsolved bounties can be refunded after expiry. Both verifier tracks are registered on mainnet, and the escrow contract is planned for the core rollout.
 - **Proof of AI Design (PoAD).** The design workbench compares candidates on a three-dimensional Pareto frontier of gate count, logic depth and area.
 - **Planned SIL issuance.** The protocol specifies a 21 million SIL hard cap, zero pre-mine releases and scheduled halvings. Genesis timing and the mainnet fabrication engine are part of the full protocol deployment.
 
@@ -54,6 +56,7 @@ The [Quicknet deployment review](docs/SiliconZero-Quicknet-Deployment-Review.md)
 | [`contracts/script/`](contracts/script/) | Standalone registry deployment, full-stack deployment and genesis scheduling |
 | [`frontend/`](frontend/) | Next.js static app, public-chain readers, judge sandbox and tests |
 | [`docs/`](docs/) | Whitepaper and hackathon reviewer notes |
+| [`examples/`](examples/) | Read-only and offline developer tools for Quicknet, IRIS and EDA bounties |
 | [`DEPLOY_CHECKLIST.md`](DEPLOY_CHECKLIST.md) | Deployment and environment setup |
 
 ## Quick Start & Verification
@@ -78,6 +81,7 @@ Use Node.js 22.18 or later and npm. The suite was verified with Node.js 24.
 cd frontend
 npm ci
 npm test
+npm run typecheck
 npm run lint
 npm run build
 npm run dev
@@ -86,6 +90,10 @@ npm run dev
 Open `http://localhost:3000/?demo=1` to try the sandbox locally. For a mainnet-configured local build, copy [`frontend/env.example`](frontend/env.example) to `frontend/.env.local` to use the public Registry address and creation block shown above. The static production build is in `frontend/out/`.
 
 **Verification.** Run the local Foundry suite under Paris for the pinned Registry bytecode. Use Cancun for the separate X Layer fork rehearsal so it can execute the upstream BEM contracts. The last logged results and static frontend checks appear in the [deployment rehearsal records](docs/XLAYER_PRELAUNCH_PARAMETERS.md#2026-12-09-历史预演记录).
+
+## AI Agent and Developer Quick Start
+
+The [bilingual examples guide](examples/README.md) shows how to fetch a public Quicknet signature, generate an IRIS witness for a specified hunter and chip, and prepare EDA commit and reveal calldata for a `tapnet/1` design. The examples use public reads or local computation and produce unsigned calldata. Try the simulated sponsor and solver flow first. [EDA Bounties sandbox](https://siliconzero.xyz/?demo=1#eda)
 
 ## License
 
