@@ -680,6 +680,26 @@ svg { flex: 0 0 auto; }
 .launch-alternate { font-size: var(--type-caption); color: var(--muted); padding: 6px 7px 6px 0; white-space: nowrap; }
 .launch-alternate:hover { color: #b5f3fe; }
 .launch-countdown { color: var(--amber); white-space: nowrap; }
+.launch-banner:has(.launch-ticker) .launch-actions { flex: 0 0 auto; max-width: 100%; }
+.launch-ticker { flex: 1; min-width: 0; overflow: hidden; color: var(--quiet); font-size: var(--type-caption); line-height: 1.5; }
+.launch-ticker-track { display: none; width: max-content; white-space: pre; }
+.launch-ticker-static { overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) {
+  .launch-ticker { mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); }
+  .launch-ticker-track { display: flex; animation: sz-launch-ticker 36s linear infinite; }
+  .launch-ticker-static { display: none; }
+  .launch-ticker:focus .launch-ticker-track { animation-play-state: paused; }
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  .launch-ticker:hover .launch-ticker-track { animation-play-state: paused; }
+}
+@media (max-width: 760px) {
+  .launch-banner:has(.launch-ticker) { flex-wrap: wrap; }
+  .launch-ticker { order: 1; flex-basis: 100%; padding-block: 3px; }
+}
+@keyframes sz-launch-ticker {
+  to { transform: translateX(-50%); }
+}
 .activation-rail { margin-top: 11px; border: 1px solid var(--soft-line); border-radius: 11px; background: var(--surface); }
 .activation-rail .launch-progress { max-width: 730px; padding: 10px 14px; }
 
@@ -906,9 +926,9 @@ html:lang(zh) .overview-hero h1 { letter-spacing: -.012em; line-height: 1.12; fo
 [data-mainnet-overview] .launch-progress {
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto;
   grid-template-areas: "caption footnote total" "caption meter total";
-  gap: 3px 14px;
+  gap: 4px 14px;
   align-content: center;
-  padding: 7px 10px;
+  padding: 10px 12px;
   border-color: var(--bench-rule);
   border-radius: calc(var(--display-radius) - var(--wafer-inset) - 1px);
   background: var(--wafer-mount);
@@ -916,12 +936,13 @@ html:lang(zh) .overview-hero h1 { letter-spacing: -.012em; line-height: 1.12; fo
   backdrop-filter: none;
 }
 [data-mainnet-overview] .launch-progress-copy { grid-area: caption; }
-[data-mainnet-overview] .launch-progress-copy p { font-size: var(--type-small); }
+[data-mainnet-overview] .launch-progress-copy p { font-size: var(--type-copy); }
 [data-mainnet-overview] .launch-progress-copy span { display: block; margin-block-start: 2px; }
-[data-mainnet-overview] .activation-total { grid-area: total; font-size: var(--type-small); }
-[data-mainnet-overview] .activation-total strong { font-size: clamp(23px, 2.2vw, 30px); }
+[data-mainnet-overview] :is(.launch-progress-copy span, .launch-progress > small) { font-size: var(--type-small); }
+[data-mainnet-overview] .activation-total { grid-area: total; font-size: var(--type-ui); }
+[data-mainnet-overview] .activation-total strong { font-size: clamp(26px, 2.35vw, 33px); }
 [data-mainnet-overview] .launch-meter-shell { grid-area: meter; align-self: start; margin: 0; }
-[data-mainnet-overview] .launch-progress-meter { height: 3px; }
+[data-mainnet-overview] .launch-progress-meter { height: 4px; }
 [data-mainnet-overview] .launch-progress > small { grid-area: footnote; align-self: end; }
 
 [data-mainnet-overview] .quick-start-grid { gap: clamp(6px, 1.25vw, 18px); }
@@ -954,7 +975,7 @@ html:lang(zh) .overview-hero h1 { letter-spacing: -.012em; line-height: 1.12; fo
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "caption total" "meter meter" "footnote footnote";
     gap: 4px 8px;
-    padding: 6px 8px;
+    padding: 8px 10px;
   }
 }
 
