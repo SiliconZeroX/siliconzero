@@ -7,7 +7,8 @@ import { TEST1_ACTIVATION_TARGET, describeActivationProgress, genesisCountdown, 
 import type { LiveSnapshot } from "@/lib/prelaunchClient";
 
 const genesisTimestamp = parseGenesisTimestamp(process.env.NEXT_PUBLIC_GENESIS_TIMESTAMP);
-const whitepaperBase = `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/SiliconZero-Whitepaper-v1.0`;
+const whitepaperVersion = process.env.NEXT_PUBLIC_WHITEPAPER_VERSION;
+const whitepaperBase = `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/SiliconZero-Whitepaper-v${whitepaperVersion}`;
 const whitepaperZhRevision = process.env.NEXT_PUBLIC_WHITEPAPER_ZH_REVISION;
 const whitepaperEnRevision = process.env.NEXT_PUBLIC_WHITEPAPER_EN_REVISION;
 const chineseWhitepaper = `${whitepaperBase}-ZH.pdf${whitepaperZhRevision ? `?v=${encodeURIComponent(whitepaperZhRevision)}` : ""}`;

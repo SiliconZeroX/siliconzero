@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { Activity, ArrowUpRight, Box, Clock3, Cpu, Crosshair, LayoutGrid, Plus, Wallet } from "lucide-react";
+import { Activity, ArrowUpRight, Box, CircuitBoard, Clock3, Cpu, Crosshair, LayoutGrid, Plus, Wallet } from "lucide-react";
 import { useLocale } from "@/lib/locale";
 import type { MainnetSection, SandboxRoute } from "@/lib/workbenchRoute";
 import { fmt, shortAddress } from "./ui";
@@ -10,6 +10,7 @@ export const VIEWS = [
   { id: "iris", label: "IRIS Hunt", zh: "IRIS 审计", icon: Crosshair },
   { id: "pqc", label: "PQC Swarm", zh: "PQC 量子优化", icon: Activity },
   { id: "mpw", label: "MPW Market", zh: "MPW 市场", icon: Box },
+  { id: "eda", label: "EDA Bounties", zh: "EDA 悬赏", icon: CircuitBoard },
 ] as const;
 const logo = `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/logo-siliconzero.svg`;
 type NavbarProps =
