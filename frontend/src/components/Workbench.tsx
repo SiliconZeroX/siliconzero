@@ -116,7 +116,7 @@ function XLayerWorkbench({ section, selectedBoardId }: { section: MainnetSection
         proof={proof} onWalletProof={showWalletProof} onVerifiedProof={showPublicProof}
         rewards={section === "overview" && <div id="live-rewards" className="proof-anchor"><LiveRewardsPanel wallet={wallet} /></div>} />
       </div>
-      {section === "mpw" && <LiveMpwMarketView blockNumber={registry.snapshot?.blockNumber} />}
+      {section === "mpw" && <LiveMpwMarketView blockNumber={registry.snapshot?.blockNumber} genesisLive={registry.snapshot?.genesisState === "live"} />}
       {section === "eda" && <EdaBountyMarket />}
       {section !== "overview" && section !== "mpw" && section !== "eda" && <MainnetModule key={section} module={section}
         registryOnline={Boolean(registry.snapshot)}

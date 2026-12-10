@@ -220,7 +220,7 @@ export function LiveParetoPanel({ mode, wallet }: { mode: "pqc" | "ip"; wallet?:
   return <section className="surface tool-panel min-w-0" data-live-pareto={mode}>
     <SectionTitle icon={mode === "pqc" ? Binary : FileCheck2} title={mode === "pqc" ? t("PoAD 链上设计前沿", "On-chain PoAD design frontier") : t("PoAD 蓝图挂牌", "PoAD blueprint listings")}
       description={mode === "pqc"
-        ? t("PoD Mul4×6 验证 1,024 组输入，并记录门数、深度和面积。", "PoD Mul4×6 verifies 1,024 input combinations and records gates, depth, and area.")
+        ? (liveParetoConfigured ? t("PoD Mul4×6 验证 1,024 组输入，并记录门数、深度和面积。", "PoD Mul4×6 verifies 1,024 input combinations and records gates, depth, and area.") : undefined)
         : t("已核验设计的作者可在链上报价。创世启动、钱包持有足量 SIL 后，可购买已挂牌的许可。", "Authors of verified designs can set an on-chain price. Once Genesis is active, a wallet with enough SIL can buy a listed license.")}
       action={liveParetoConfigured && <button type="button" className="button button-secondary" onClick={() => void refresh()} disabled={reading || sending}><RefreshCw size={14} aria-hidden="true" />{t("刷新", "Refresh")}</button>} />
     {!liveParetoConfigured ? <Empty>{t("当前主网尚未接入 PoAD 合约。", "The PoAD contract is pending mainnet integration.")}</Empty>
@@ -271,6 +271,5 @@ export function LiveParetoPanel({ mode, wallet }: { mode: "pqc" | "ip"; wallet?:
             </li>)}
           </ul>}
       </>}
-    {mode === "pqc" && <p className="quiet mt-3 text-sm">{t("Dilithium / NTT、极简签名器和 EVM Gas 赛道的主网验证待接入。", "Mainnet verification for Dilithium / NTT, Minimal Signer, and EVM Gas is pending integration.")}</p>}
   </section>;
 }

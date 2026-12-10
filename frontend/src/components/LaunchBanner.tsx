@@ -51,6 +51,34 @@ const activationStatus = {
 
 export type ActivationSource = keyof typeof activationStatus;
 
+const launchAnnouncements = [
+  [
+    "SiliconZero 零硅协议：在 X Layer 落地开源硅与可验证 AI 芯片优化、链上 EDA 悬赏协议",
+    "SiliconZero: Open-Silicon AI chip optimization and on-chain EDA bounty protocol on X Layer",
+  ],
+  [
+    "零锁仓参与：持有 TapeCode-Test1 链上签名登记即可，NFT 始终留在你的钱包",
+    "Zero-lockup entry: register on-chain with TapeCode-Test1 — your NFT never leaves your wallet",
+  ],
+  [
+    "正式启动待公布：核心模块已就绪，创世开挖时间将在达到目标后提前 48 小时公示",
+    "Official launch pending: core modules are ready; Genesis time will be announced 48h in advance",
+  ],
+] as const;
+
+function LaunchTicker() {
+  const { t } = useLocale();
+  const messages = launchAnnouncements.map(([zh, en]) => t(zh, en));
+  const separator = "   ·   ";
+  const cycle = messages.join(separator) + separator;
+
+  return <div className="launch-ticker" tabIndex={0} role="group" aria-label={t("主网公告", "Mainnet announcements")}>
+    <ul className="sr-only">{messages.map((message) => <li key={message}>{message}</li>)}</ul>
+    <div className="launch-ticker-track" aria-hidden="true"><span>{cycle}</span><span>{cycle}</span></div>
+    <p className="launch-ticker-static" aria-hidden="true">{messages[0]}</p>
+  </div>;
+}
+
 export function LaunchBanner({ sandbox = false, mainnet }: { sandbox?: boolean; mainnet?: LiveSnapshot | null }) {
   const { locale, t } = useLocale();
   const live = mainnet?.genesisState === "live";
@@ -63,6 +91,7 @@ export function LaunchBanner({ sandbox = false, mainnet }: { sandbox?: boolean; 
       {sandbox ? <span>{t("模拟交易 · Test1 网表来自链上", "Simulated transactions · live Test1 verification")}</span>
         : <LaunchTiming timestamp={timestamp} live={live} checking={mainnet === null} />}
     </div>
+    {!sandbox && !live && timestamp === null && <LaunchTicker />}
     <div className="launch-actions">
       <a className="button button-primary" href={sandbox ? "?demo=0#overview" : "?demo=1"}>{sandbox ? t("返回主网", "Back to Mainnet") : t("体验评委沙盒", "Judge sandbox")}<ArrowRight size={14} aria-hidden="true" /></a>
       <a className="button button-secondary" href={locale === "zh" ? chineseWhitepaper : englishWhitepaper} target="_blank" rel="noreferrer"><FileText size={14} aria-hidden="true" />{t("白皮书 PDF", "Whitepaper PDF")}</a>

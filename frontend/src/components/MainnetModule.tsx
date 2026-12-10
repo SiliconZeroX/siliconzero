@@ -1,13 +1,17 @@
 "use client";
 
-import { ArrowRight, ArrowUpRight, Binary, CircuitBoard, Cpu, Crosshair, FileCheck2, FlaskConical, ScanLine, Search, ShieldCheck } from "lucide-react";
+import { ArrowUpRight, Binary, CircuitBoard, Cpu, Crosshair, FileCheck2, FlaskConical, Search, Vault } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
 import { zeroAddress } from "viem";
 import { xLayer } from "@/config/chains";
 import { liveDeployment } from "@/config/prelaunch";
+import { liveFabricationConfigured } from "@/lib/liveFabrication";
+import { liveIrisConfigured } from "@/lib/liveIris";
+import { liveMaterialsConfigured } from "@/lib/liveMaterials";
+import { liveParetoConfigured } from "@/lib/livePareto";
 import { useLocale } from "@/lib/locale";
 import { parseTest1TokenId, readLiveToken, type LiveToken } from "@/lib/prelaunchClient";
-import { NODES, photoMaskCost, standardCellsForGates } from "@/lib/protocolMath";
+import { FLOW } from "@/lib/protocolMath";
 import type { NetlistProof } from "@/lib/tapeNetlist";
 import { WalletButtons } from "./LiveRegistryPanel";
 import { LiveFabricationPanel } from "./LiveFabricationPanel";
@@ -15,6 +19,9 @@ import { LiveIrisPanel } from "./LiveIrisPanel";
 import { LiveLithoPreview } from "./LiveLithoPreview";
 import { LiveMaterialsPanel } from "./LiveMaterialsPanel";
 import { LiveParetoPanel } from "./LiveParetoPanel";
+import { MainnetIrisPreview } from "./MainnetIrisPreview";
+import { MainnetPqcPreview, TapeSwarmEligibilityBadge } from "./MainnetPqcPreview";
+import { MainnetProcessPreview } from "./MainnetProcessPreview";
 import { TapeNetlistProof } from "./TapeNetlistProof";
 import { SectionTitle, shortAddress, Stat } from "./ui";
 import type { usePrelaunchWallet } from "./usePrelaunchWallet";
@@ -37,19 +44,19 @@ const modules = {
   litho: {
     icon: Cpu,
     name: ["光刻工坊", "Litho Fab"],
-    description: ["用已核验的 Test1 网表估算用料，或查看主网 MPW 挂牌的租赁条款。", "Use a verified Test1 netlist to size a fabrication design, or inspect rental terms from a mainnet MPW listing."],
+    description: ["对比六档制程，用已核验的 Test1 网表试算材料和模拟良率。", "Compare six process nodes and estimate materials and simulated yield using a verified Test1 netlist."],
     demoRoute: "litho",
   },
   iris: {
     icon: Crosshair,
     name: ["IRIS 审计", "IRIS Audit"],
-    description: ["核对 Test1 的当前持有人和有效登记状态。IRIS 审计结算有独立的合约。", "Check the current owner and active registration of a Test1. Audit settlement uses a separate IRIS contract."],
+    description: ["查看黑盒故障向量、护盾与探针规则，也可核对 Test1 的主网登记。", "Explore blackbox fault vectors, shield rules and probes, or check a Test1 registration on mainnet."],
     demoRoute: "iris",
   },
   pqc: {
     icon: Binary,
     name: ["PQC 量子优化", "PQC Swarm"],
-    description: ["从 X Layer 和 TapeRelay 核验真实设计，读取门数与逻辑深度。", "Verify real designs through X Layer and TapeRelay and inspect their gate count and logic depth."],
+    description: ["查看链上验证赛道，比较电路优化的参考前沿，并核验真实 Test1 网表。", "Inspect on-chain verifier tracks, compare reference circuit frontiers and verify a real Test1 netlist."],
     demoRoute: "pqc",
   },
   ip: {
@@ -134,42 +141,48 @@ function RegistrationCheck({ blockNumber, registryOnline }: Pick<MainnetModulePr
   </section>;
 }
 
-function LithoMaterials({ verifiedDesign, wallet, selectedBoardId }: Pick<MainnetModuleProps, "verifiedDesign" | "wallet" | "selectedBoardId">) {
+function FabricationSettlementPreview() {
   const { t } = useLocale();
-  const [proof, setProof] = useState(verifiedDesign);
-  const [node, setNode] = useState(3);
-  const gates = proof?.netlist.gates.length;
+  const allocations = [
+    { name: t("独立流片成功 / 黑盒流片成功", "Successful standalone or blackbox fabrication"), rates: FLOW.standalone },
+    { name: t("开源 MPW 流片成功", "Successful open-silicon MPW fabrication"), rates: FLOW.mounted },
+    { name: t("流片失败", "Failed fabrication"), rates: { locked: 0, ...FLOW.failure } },
+  ];
+  const labels = [t("回熔托管", "Melt escrow"), t("销毁", "Burn"), t("Test1 分红", "Test1 dividends"), t("PoAD 奖励池", "PoAD pool")];
 
-  return <div className={contentColumns}>
-    <div className="grid min-w-0 gap-4">
-    <TapeNetlistProof compact initialTokenId={verifiedDesign?.tokenId} onTokenChange={() => setProof(undefined)} onTokenSubmit={() => setProof(undefined)} onVerified={setProof} />
-    <LiveFabricationPanel wallet={wallet} proof={proof} selectedBoardId={selectedBoardId} />
-    </div>
-    <div className="grid min-w-0 gap-4">
-    <section className="surface tool-panel min-w-0">
-      <SectionTitle icon={ScanLine} title={t("用料测算", "Material sizing")} description={t("门数来自已核验网表，光掩模数量按协议设计规则计算。", "Gate count comes from the verified netlist. Photomask quantities follow the protocol design.")} />
-      <label className="field" htmlFor="mainnet-litho-node">{t("制程", "Process node")}
-        <select id="mainnet-litho-node" value={node} onChange={(event) => setNode(Number(event.target.value))}>
-          {NODES.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
-        </select>
-      </label>
-      <div className="stat-grid two mt-3" aria-live="polite">
-        <Stat label={t("标准单元", "Standard cells")} value={gates === undefined ? "—" : standardCellsForGates(gates)} />
-        <Stat label={t("光掩模", "Photomasks")} value={photoMaskCost(node)} />
-      </div>
-      {proof && <p className="quiet mt-3 text-sm">{t(`网表来源 Test1 #${proof.tokenId} · ${gates} 门`, `Netlist source Test1 #${proof.tokenId} · ${gates} gates`)}</p>}
-      <a className="button button-secondary mt-4" href="#mpw"><CircuitBoard size={16} aria-hidden="true" />{t("查看主网 MPW 挂牌", "Browse mainnet MPW listings")}<ArrowRight size={15} aria-hidden="true" /></a>
-    </section>
-    <LiveMaterialsPanel wallet={wallet} />
-    </div>
-  </div>;
+  return <section className="surface tool-panel min-w-0">
+    <SectionTitle icon={Vault} title={t("流片结算规则", "Fabrication settlement")}
+      description={t("协议规格预览 · 分配比例以基础流片费为基数。", "Protocol preview · Shares of the base fabrication fee.")} />
+    <dl className="divide-y divide-slate-700/60 border-y border-slate-700/60">
+      {allocations.map(({ name, rates }) => <div key={name} className="py-3">
+        <dt className="mb-2 text-sm font-semibold text-slate-100">{name}</dt>
+        <dd>
+          <ul className="grid grid-cols-4 gap-x-2">
+            {[rates.locked, rates.burn, rates.tct1Dividend, rates.ai].map((rate, index) => <li key={labels[index]} className="min-w-0">
+              <span className="block font-mono text-base text-slate-100">{rate / 100}%</span>
+              <span className="block text-xs text-slate-400">{labels[index]}</span>
+            </li>)}
+          </ul>
+        </dd>
+      </div>)}
+    </dl>
+    <p className="mt-3 text-sm text-slate-300">{t("成功芯片的托管 SIL 可重铸、退火提取或即时提币。", "Escrowed SIL from successful chips can be reforged, annealed for withdrawal or withdrawn immediately.")}</p>
+  </section>;
 }
 
-function ProofModules({ module, wallet }: { module: "pqc" | "ip"; wallet?: MainnetModuleProps["wallet"] }) {
-  const { t } = useLocale();
+function LithoMaterials({ verifiedDesign, wallet, selectedBoardId, genesisLive }: Pick<MainnetModuleProps, "verifiedDesign" | "wallet" | "selectedBoardId" | "genesisLive">) {
+  const [proof, setProof] = useState(verifiedDesign);
+  const [node, setNode] = useState(3);
+
   return <div className={contentColumns}>
-    <TapeNetlistProof compact title={module === "pqc" ? t("核验电路输入", "Verify circuit input") : t("核验蓝图来源", "Verify design provenance")} />
-    <LiveParetoPanel mode={module} wallet={wallet} />
+    <MainnetProcessPreview node={node} onNodeChange={setNode} gates={proof?.netlist.gates.length}
+      tokenId={proof?.tokenId} preLaunch={!genesisLive} />
+    <div className="grid min-w-0 gap-4">
+      <TapeNetlistProof compact initialTokenId={verifiedDesign?.tokenId} onTokenChange={() => setProof(undefined)} onTokenSubmit={() => setProof(undefined)} onVerified={setProof} />
+      <FabricationSettlementPreview />
+      {liveFabricationConfigured && <LiveFabricationPanel wallet={wallet} proof={proof} selectedBoardId={selectedBoardId} />}
+      {liveMaterialsConfigured && <LiveMaterialsPanel wallet={wallet} />}
+    </div>
   </div>;
 }
 
@@ -179,11 +192,11 @@ export function MainnetModule({ module, registryOnline = false, blockNumber, sel
   const hasMpwSelection = module === "litho" && Boolean(selectedBoardId);
   const unavailable = module === "litho"
     ? !genesisLive || !miningPool || miningPool === zeroAddress
-      ? t("主网流片尚未开放", "Mainnet fabrication has yet to open")
+      ? t("协议规格预览 · 创世启动时开放", "Protocol preview · Opens at Genesis launch")
       : t("主网流片 · 订单需链上核验", "Mainnet fabrication · Orders require validation")
     : module === "iris"
-      ? !arena || arena === zeroAddress ? t("主网登记尚未接入 IRIS", "IRIS is not linked to the mainnet Registry") : t("IRIS · 目标和费用需链上核验", "IRIS · Targets and costs require validation")
-      : module === "pqc" ? t("仅已核验赛道可提交", "Submissions require a verified track")
+      ? !arena || arena === zeroAddress ? t("协议规格预览 · 创世启动时开放", "Protocol preview · Opens at Genesis launch") : t("IRIS · 目标和费用需链上核验", "IRIS · Targets and costs require validation")
+      : module === "pqc" ? t("验证器已上链 · 前沿为参考示意", "Verifiers on-chain · Illustrative frontier")
         : genesisLive ? t("购买须核验挂牌及余额", "Purchases require verified listings and SIL")
           : t("创世启动后开放 SIL 许可购买", "SIL license purchases open after Genesis");
 
@@ -197,6 +210,7 @@ export function MainnetModule({ module, registryOnline = false, blockNumber, sel
             ? t("租赁条款读取主网登记。良率与 SIL 含金率为协议设计参考。", "Rental terms come from the mainnet Registry. Yield and SIL backing figures are protocol design references.")
             : t(description[0], description[1])}</p>
           <div className="flex flex-wrap items-center gap-2"><span className="mode-tag amber-tag">{unavailable}</span>
+            {module === "pqc" && <TapeSwarmEligibilityBadge />}
             {!hasMpwSelection && <a className="button button-secondary" href={`?demo=1#${demoRoute}`}><FlaskConical size={15} aria-hidden="true" />{t("在评委沙盒体验", "Try in the Judge Sandbox")}<ArrowUpRight size={14} aria-hidden="true" /></a>}
           </div>
           {wallet && (module === "litho" || module === "iris") && <WalletButtons wallet={wallet} live={false} />}
@@ -206,15 +220,20 @@ export function MainnetModule({ module, registryOnline = false, blockNumber, sel
     </section>
 
     {module === "litho" && hasMpwSelection && <LiveLithoPreview blockNumber={blockNumber} selectedBoardId={selectedBoardId} genesisLive={genesisLive} />}
-    {module === "litho" && <LithoMaterials verifiedDesign={verifiedDesign} wallet={wallet} selectedBoardId={selectedBoardId} />}
-    {module === "iris" && <div className={contentColumns}>
+    {module === "litho" && <LithoMaterials verifiedDesign={verifiedDesign} wallet={wallet} selectedBoardId={selectedBoardId} genesisLive={genesisLive} />}
+    {module === "iris" && <>
+      <MainnetIrisPreview preLaunch={!genesisLive} />
       <RegistrationCheck blockNumber={blockNumber} registryOnline={registryOnline} />
-      <section className="surface tool-panel min-w-0">
-        <SectionTitle icon={ShieldCheck} title={t("审计权限与结算", "Audit permissions and settlement")} description={t("此处的 Test1 读取使用主网 Registry。提交审计、使用门票和结算赏金需要项目部署并接入 IRIS 合约。", "This page reads Test1 status from the mainnet Registry. Audit submissions, tickets and bounty settlements require the linked IRIS arena.")} />
-        {arena && arena !== zeroAddress && <a className="text-sm text-cyan-200" href={`${explorer}/address/${arena}`} target="_blank" rel="noreferrer">{t("查看登记合约记录的 IRIS 地址", "View the arena listed by the Registry")} <ArrowUpRight size={14} className="inline-block" aria-hidden="true" /></a>}
-      </section>
+      {arena && arena !== zeroAddress && <a className="text-sm text-cyan-200" href={`${explorer}/address/${arena}`} target="_blank" rel="noreferrer">{t("查看登记合约记录的 IRIS 地址", "View the arena listed by the Registry")} <ArrowUpRight size={14} className="inline-block" aria-hidden="true" /></a>}
+      {liveIrisConfigured && <LiveIrisPanel wallet={wallet} />}
+    </>}
+    {module === "pqc" && <>
+      <MainnetPqcPreview genesisLive={genesisLive} />
+      {liveParetoConfigured && <LiveParetoPanel mode="pqc" wallet={wallet} />}
+    </>}
+    {module === "ip" && <div className={contentColumns}>
+      <TapeNetlistProof compact title={t("核验蓝图来源", "Verify design provenance")} />
+      <LiveParetoPanel mode="ip" wallet={wallet} />
     </div>}
-    {module === "iris" && <LiveIrisPanel wallet={wallet} />}
-    {(module === "pqc" || module === "ip") && <ProofModules module={module} wallet={wallet} />}
   </div>;
 }
