@@ -31,7 +31,8 @@ Teams can rerun the same input patterns and update the materials estimate whenev
 | Judge example | [Test1 #421 netlist viewer](https://nft.taperelay.com/tct1/view/#421) |
 | Evaluation semantics | [TapeOut TAP-02](https://github.com/TapeOutProtocol/TAPs/blob/main/TAPs/TAP-02.md) |
 | Related upstream proposals | [Netlist-bound NFTs #67](https://github.com/TapeOutProtocol/TAPs/pull/67) and [Design credits #75](https://github.com/TapeOutProtocol/TAPs/pull/75) |
-| Whitepaper | [Chinese v1.0](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.0-ZH.pdf) · [English v1.0](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.0-EN.pdf) |
+| Whitepaper | [Chinese v1.2](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.2-ZH.pdf) · [English v1.2](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.2-EN.pdf) |
+| EDA Bounties | [Registered verifier tracks](https://siliconzero.xyz/#eda) · [Wallet-free sandbox](https://siliconzero.xyz/?demo=1#eda) · [Developer examples](../examples/) |
 
 ## Demo run of show · 2 minutes 43 seconds
 
