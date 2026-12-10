@@ -19,12 +19,26 @@ function referenceMetrics(track: EdaTrack) {
 
 export function EdaBountyEntry({ sandbox = false }: { sandbox?: boolean }) {
   const { t } = useLocale();
-  return <section className="surface eda-entry" aria-label={t("EDA 悬赏", "EDA Bounties")}>
+  const action = <a href="#eda" className={sandbox ? "button button-secondary" : "button button-primary"}>
+    {sandbox ? t("试跑悬赏", "Try a bounty") : t("查看赛道与悬赏", "Explore bounty tracks")} <ArrowRight size={15} aria-hidden="true" />
+  </a>;
+  return <section className={sandbox ? "surface eda-entry" : "surface eda-entry eda-entry-preview"} aria-label={t("EDA 悬赏", "EDA Bounties")}>
     <SectionTitle icon={CircuitBoard} title={t("EDA 悬赏", "EDA Bounties")}
       description={t("两条主网验证赛道，首个达标的电路赢得赏金。", "Two mainnet verifier tracks. The first qualifying circuit wins the bounty.")} />
-    <a href="#eda" className="button button-secondary">
-      {sandbox ? t("试跑悬赏", "Try a bounty") : t("查看赛道与悬赏", "Explore bounty tracks")} <ArrowRight size={15} aria-hidden="true" />
-    </a>
+    {sandbox ? action : <>
+      <ul className="eda-entry-tracks" aria-label={t("主网验证赛道", "Mainnet verifier tracks")}>
+        {EDA_TRACKS.map(({ id, label }) => <li key={id} className="eda-entry-track">
+          <span className="eda-entry-track-name">{label}</span>
+          <span className="eda-entry-registered"><i className="status-dot green" aria-hidden="true" />{t("已注册", "Registered")}</span>
+        </li>)}
+      </ul>
+      <div className="eda-entry-cta">
+        <span className="eda-entry-split">
+          <span>{t("85% 赏金", "85% bounty")}</span> / <span>{t("15% 飞轮", "15% flywheel")}</span>
+        </span>
+        {action}
+      </div>
+    </>}
   </section>;
 }
 
@@ -61,14 +75,21 @@ function Mechanism() {
   const stages = [
     { icon: Vault, title: t("托管赏金", "Fund escrow"), copy: t("赞助方托管 OKB 或 BEM，设定赛道、阈值和截止时间。", "Sponsors escrow OKB or BEM and set the track, circuit limits, and deadline.") },
     { icon: Fingerprint, title: t("隔块提交与揭示", "Commit and reveal"), copy: t("解题者先提交钱包绑定的哈希，从下一块起揭示网表，防止复制提交。", "Solver-bound commitments require a later block to reveal the netlist, preventing copied submissions.") },
-    { icon: Check, title: t("首个达标即时结算", "First valid design settles"), copy: t("85% 给解题者，15% 入外部金库走 50/30/20 飞轮。获胜网表在链上永久公开。", "85% to the solver. 15% enters the external vault’s 50/30/20 allocation. The winning netlist is published on-chain.") },
+    {
+      icon: Check, title: t("首个达标即时结算", "First valid design settles"), split: true,
+      copy: <>
+        <strong className="eda-share-solver">85%</strong>{t(" 给解题者，", " to the solver. ")}
+        <strong className="eda-share-vault">15%</strong>{t(" 入外部金库走 50/30/20 飞轮。获胜网表在链上永久公开。", " enters the external vault’s 50/30/20 allocation. The winning netlist is published on-chain.")}
+      </>,
+    },
     { icon: Clock3, title: t("到期可退款", "Refund on expiry"), copy: t("到期仍无达标网表，赞助方可取回 100% 托管赏金。", "If no design qualifies by the deadline, the sponsor can reclaim 100% of the escrow.") },
   ];
   return <section className="surface eda-mechanism" aria-label={t("悬赏结算机制", "Bounty settlement rules")}>
-    {stages.map(({ icon: Icon, title, copy }) => <article key={title}>
+    {stages.map(({ icon: Icon, title, copy, split }) => <article key={title} className={split ? "eda-split" : undefined}>
       <Icon size={16} aria-hidden="true" />
       <h3>{title}</h3>
       <p>{copy}</p>
+      {split && <span className="eda-split-bar" aria-hidden="true" />}
     </article>)}
   </section>;
 }

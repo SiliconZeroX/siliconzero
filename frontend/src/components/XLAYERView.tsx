@@ -1,7 +1,7 @@
 "use client";
 
-import { ArrowRight, ArrowUpRight, CircuitBoard, Search, ShieldCheck, Wallet } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowRight, ArrowUpRight, ChevronDown, CircuitBoard, Layers3, Search, ShieldCheck, Wallet } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Address } from "viem";
 import { xLayer, xLayerClient as client, TCT1_ADDRESS } from "@/config/chains";
 import { liveDeployment, liveDeploymentConfigured } from "@/config/prelaunch";
@@ -90,13 +90,26 @@ function ReadOnlyWallet({ wallet }: { wallet: ReturnType<typeof usePrelaunchWall
   </section>;
 }
 
-export function XLayerView({ registry, source, wallet, proof, onWalletProof, onVerifiedProof }: {
+function MainnetDetails({ children }: { children: ReactNode }) {
+  const { t } = useLocale();
+  return <details className="surface mainnet-details" data-mainnet-details>
+    <summary>
+      <span className="section-icon"><Layers3 size={16} aria-hidden="true" /></span>
+      <span>{t("链上合约与创世／分红详情", "On-chain contracts, genesis and dividends")}</span>
+      <ChevronDown className="mainnet-details-chevron" size={16} aria-hidden="true" />
+    </summary>
+    <div className="view-stack mainnet-details-content">{children}</div>
+  </details>;
+}
+
+export function XLayerView({ registry, source, wallet, proof, onWalletProof, onVerifiedProof, rewards }: {
   registry: ReturnType<typeof useRegistrySnapshot>;
   source: ActivationSource;
   wallet: ReturnType<typeof usePrelaunchWallet>;
   proof?: NetlistProof;
   onWalletProof: (proof: NetlistProof | undefined) => void;
   onVerifiedProof: (proof: NetlistProof) => void;
+  rewards?: ReactNode;
 }) {
   const { t } = useLocale();
   const microscope = <div className="proof-anchor min-w-0" id="wallet-netlist-gds">
@@ -113,16 +126,18 @@ export function XLayerView({ registry, source, wallet, proof, onWalletProof, onV
       </a>
     </div>;
 
-  if (!liveDeploymentConfigured) return <MainnetOverview source={source} microscope={microscope}
-    verification={<TapeNetlistProof compact onVerified={onVerifiedProof} />}>
-    <div id="live-test1-activation" className="view-stack proof-anchor"><Test1OwnershipLookup /><ReadOnlyWallet wallet={wallet} /></div>
-  </MainnetOverview>;
+  if (!liveDeploymentConfigured) return <>
+    <MainnetOverview source={source} microscope={microscope} verification={<TapeNetlistProof compact onVerified={onVerifiedProof} />}>
+      <div id="live-test1-activation" className="view-stack proof-anchor"><Test1OwnershipLookup /><ReadOnlyWallet wallet={wallet} /></div>
+    </MainnetOverview>
+    {rewards && <MainnetDetails>{rewards}</MainnetDetails>}
+  </>;
 
   return <LiveRegistryPanel wallet={wallet} registry={registry} onVerifiedProof={onVerifiedProof} onWalletProof={onWalletProof}
     render={({ assets, verification, network }) => <>
       <MainnetOverview snapshot={registry.snapshot} source={source} verification={verification} microscope={microscope}>
         {assets}
       </MainnetOverview>
-      <div className="view-stack mt-4">{registryLink}{network}</div>
+      <MainnetDetails>{registryLink}{network}{rewards}</MainnetDetails>
     </>} />;
 }

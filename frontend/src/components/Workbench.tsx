@@ -80,7 +80,12 @@ export function Workbench() {
   const mainnetAnchor = location?.mainnetAnchor;
   useEffect(() => {
     if (!mainnetAnchor) return;
-    const frame = window.requestAnimationFrame(() => document.getElementById(mainnetAnchor)?.scrollIntoView());
+    const frame = window.requestAnimationFrame(() => {
+      const target = document.getElementById(mainnetAnchor);
+      const details = target?.closest<HTMLDetailsElement>("details[data-mainnet-details]");
+      if (details) details.open = true;
+      target?.scrollIntoView();
+    });
     return () => window.cancelAnimationFrame(frame);
   }, [mainnetAnchor]);
 
@@ -108,8 +113,8 @@ function XLayerWorkbench({ section, selectedBoardId }: { section: MainnetSection
     <main id="workbench" className="workbench" tabIndex={-1} aria-busy="false">
       <LaunchBanner mainnet={registry.snapshot ?? null} />
       <div hidden={section !== "overview"}><XLayerView registry={registry} source={source} wallet={wallet}
-        proof={proof} onWalletProof={showWalletProof} onVerifiedProof={showPublicProof} />
-        {section === "overview" && <div id="live-rewards" className="proof-anchor mt-4"><LiveRewardsPanel wallet={wallet} /></div>}
+        proof={proof} onWalletProof={showWalletProof} onVerifiedProof={showPublicProof}
+        rewards={section === "overview" && <div id="live-rewards" className="proof-anchor"><LiveRewardsPanel wallet={wallet} /></div>} />
       </div>
       {section === "mpw" && <LiveMpwMarketView blockNumber={registry.snapshot?.blockNumber} />}
       {section === "eda" && <EdaBountyMarket />}

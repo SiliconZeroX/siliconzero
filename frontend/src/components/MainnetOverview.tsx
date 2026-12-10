@@ -58,18 +58,20 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
   ];
 
   function binding(address: Address | null | undefined) {
-    if (!address) return t("待核验", "Unverified");
-    return address === zeroAddress ? t("尚未绑定", "Not linked") : t("已绑定", "Linked");
+    if (!address) return { detail: t("待核验", "Unverified"), status: "unverified" };
+    return address === zeroAddress
+      ? { detail: t("尚未绑定", "Not linked"), status: "unlinked" }
+      : { detail: t("已绑定", "Linked"), status: "linked" };
   }
 
   const modules = [
-    { icon: Cpu, title: t("光刻工坊", "Litho Fab"), detail: state === "live" ? t("链上工作台", "On-chain workbench") : t("用料与报价", "Materials and quotes"), href: "#litho" },
-    { icon: Crosshair, title: t("IRIS 审计", "IRIS Audit"), detail: binding(snapshot?.arena), href: "#iris" },
-    { icon: Activity, title: t("PQC 量子优化", "PQC Swarm"), detail: t("电路核验", "Circuit verification"), href: "#pqc" },
-    { icon: FileCheck2, title: t("IP 蓝图市场", "IP Marketplace"), detail: t("来源核验", "Provenance verification"), href: "#ip" },
-    { icon: Clock3, title: t("普通挖矿池", "Mining pool"), detail: binding(snapshot?.miningPool), href: "#live-rewards" },
-    { icon: Vault, title: t("TCT1 SIL 分红池", "TCT1 SIL dividend pool"), detail: binding(snapshot?.dividendPool), href: "#live-rewards" },
-    { icon: Vault, title: t("TCT1 外部资产分红池", "TCT1 external dividend pool"), detail: binding(snapshot?.externalDividendPool) },
+    { icon: Cpu, title: t("光刻工坊", "Litho Fab"), detail: state === "live" ? t("链上工作台", "On-chain workbench") : t("用料与报价", "Materials and quotes"), status: "available", href: "#litho" },
+    { icon: Crosshair, title: t("IRIS 审计", "IRIS Audit"), ...binding(snapshot?.arena), href: "#iris" },
+    { icon: Activity, title: t("PQC 量子优化", "PQC Swarm"), detail: t("电路核验", "Circuit verification"), status: "available", href: "#pqc" },
+    { icon: FileCheck2, title: t("IP 蓝图市场", "IP Marketplace"), detail: t("来源核验", "Provenance verification"), status: "available", href: "#ip" },
+    { icon: Clock3, title: t("普通挖矿池", "Mining pool"), ...binding(snapshot?.miningPool), href: "#live-rewards" },
+    { icon: Vault, title: t("TCT1 SIL 分红池", "TCT1 SIL dividend pool"), ...binding(snapshot?.dividendPool), href: "#live-rewards" },
+    { icon: Vault, title: t("TCT1 外部资产分红池", "TCT1 external dividend pool"), ...binding(snapshot?.externalDividendPool) },
   ];
 
   return <div data-mainnet-overview>
@@ -125,12 +127,12 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
         <section className="surface tool-panel" aria-label={t("主网模块", "Mainnet modules")} data-mainnet-modules>
           <SectionTitle icon={Layers3} title={t("主网模块", "Mainnet modules")}
             description={t("查看预览入口与 Registry 的链上模块绑定。", "Open previews and inspect the modules linked to the Registry.")} />
-          <ul className="divide-y divide-slate-800">
-            {modules.map(({ icon: Icon, title, detail, href }) => <li key={title} className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
-              <span className="inline-flex items-center gap-2 text-slate-200"><Icon size={14} className="shrink-0 text-cyan-300" aria-hidden="true" />{title}</span>
-              {href ? <a className="inline-flex items-center gap-1 text-cyan-200 hover:underline" href={href} aria-label={`${title} · ${detail}`}>
+          <ul className="module-list">
+            {modules.map(({ icon: Icon, title, detail, status, href }) => <li key={title} className="module-row">
+              <span className="module-name"><span className="module-icon"><Icon size={14} aria-hidden="true" /></span>{title}</span>
+              {href ? <a className="module-status" data-status={status} href={href} aria-label={`${title} · ${detail}`}>
                 {detail} <ArrowUpRight size={13} aria-hidden="true" />
-              </a> : <span className="text-slate-300">{detail}</span>}
+              </a> : <span className="module-status" data-status={status}>{detail}</span>}
             </li>)}
           </ul>
         </section>
