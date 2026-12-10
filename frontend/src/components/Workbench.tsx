@@ -26,6 +26,7 @@ import { Navbar } from "./Navbar";
 import { PqcParetoChart } from "./PqcParetoChart";
 import { PqcSwarmView } from "./PqcSwarmView";
 import { QuickStartBar } from "./QuickStartBar";
+import { SiteFooter } from "./SiteFooter";
 import { Test1QuickStartPanel } from "./Test1QuickStartPanel";
 import { ActivityRecords, SectionTitle, type PanelProps } from "./ui";
 import { XLayerView } from "./XLAYERView";
@@ -127,7 +128,12 @@ function XLayerWorkbench({ section, selectedBoardId }: { section: MainnetSection
         wallet={wallet}
         selectedBoardId={selectedBoardId}
         genesisLive={registry.snapshot?.genesisState === "live"} />}
-      <footer className="footer"><strong>SiliconZero</strong><span>{liveDeploymentConfigured ? t("X Layer 主网预激活", "X Layer Mainnet · Pre-Launch") : t("X Layer 主网 · 所有权核验", "X Layer Mainnet · ownership lookup")}</span><a href="?demo=1">{t("评委沙盒", "Judge Sandbox")} <ArrowUpRight size={14} /></a></footer>
+      <SiteFooter
+        status={liveDeploymentConfigured ? t("X Layer 主网预激活", "X Layer Mainnet · Pre-Launch") : t("X Layer 主网 · 所有权核验", "X Layer Mainnet · ownership lookup")}
+        compactStatus={liveDeploymentConfigured ? t("主网预激活", "Pre-Launch") : t("所有权核验", "Ownership lookup")}
+        href="?demo=1"
+        linkLabel={t("评委沙盒", "Judge Sandbox")}
+      />
     </main>
   </>;
 }
@@ -279,7 +285,12 @@ function SandboxWorkbench({ route, judgeDemo, selectedBoardId, focusSettlement, 
         {route === "pqc" && <PqcSwarmView {...details} />}
         {route === "mpw" && <MpwMarketView {...details} />}
       </>}
-      <footer className="footer"><strong>SiliconZero</strong><span>{t("本地模拟 · Test1 数据来自 X Layer", "Local simulation · Test1 lookups read X Layer")}</span><a href="?demo=0#overview">{liveDeploymentConfigured ? t("X Layer 主网预激活", "X Layer Pre-Launch") : t("Test1 链上所有权", "Live Test1 ownership")} <ArrowUpRight size={14} /></a></footer>
+      <SiteFooter
+        status={t("本地模拟 · Test1 数据来自 X Layer", "Local simulation · Test1 lookups read X Layer")}
+        compactStatus={t("本地模拟", "Local simulation")}
+        href="?demo=0#overview"
+        linkLabel={liveDeploymentConfigured ? t("X Layer 主网预激活", "X Layer Pre-Launch") : t("Test1 链上所有权", "Live Test1 ownership")}
+      />
     </main>
     {ready && notice && <div key={fabricationToast ? latestLog.id : "notice"} className={`toast ${notice.kind}${fabricationToast ? " fab-toast" : ""}`} role={notice.kind === "error" ? "alert" : "status"}>
       {notice.kind === "error" ? <CircleX size={18} /> : notice.kind === "info" ? <Info size={18} /> : <CircleCheck size={18} />}
