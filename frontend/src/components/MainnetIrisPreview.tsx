@@ -5,7 +5,7 @@ import { useLocale } from "@/lib/locale";
 import { TapeSwarmEligibilityBadge } from "./MainnetPqcPreview";
 import { SectionTitle, Stat } from "./ui";
 
-const drandAddress = "0x192BD07159f7EaDf83B49dAae23285d50b67a6e0";
+import { quicknet as drandAddress } from "@/lib/protocolMonitor";
 const drandExplorer = `https://www.oklink.com/x-layer/evm/address/${drandAddress}/contract`;
 
 export function MainnetIrisPreview({ preLaunch = true }: { preLaunch?: boolean }) {

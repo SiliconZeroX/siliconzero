@@ -1,17 +1,19 @@
 "use client";
 
 import { ArrowRight, ArrowUpRight, Check, CircuitBoard, Clock3, Download, Fingerprint, Layers3, Vault } from "lucide-react";
-import { useMemo, useState, type Dispatch, type FormEvent } from "react";
+import dynamic from "next/dynamic";
+import { useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { formatUnits, hexToBytes, toHex } from "viem";
 import {
-  buildReferenceNetlist, EDA_ROUTER, EDA_TRACKS, parseEdaAmount, verifyEdaNetlist,
-  type EdaAsset, type EdaDemoAction, type EdaDemoState, type EdaTrack,
+  buildReferenceNetlist, EDA_ROUTER, EDA_TRACKS, edaDecimals, parseEdaAmount, verifyEdaNetlist,
+  type EdaAsset, type EdaDemoAction, type EdaDemoState, type EdaDesign, type EdaTrack,
 } from "@/lib/edaBounty";
 import { useLocale } from "@/lib/locale";
 import { SectionTitle } from "./ui";
 
 const oklink = "https://www.oklink.com/x-layer/evm/address/";
 const initialTrack = "PoD-Mul4x6";
+const EdaLab = dynamic(() => import("./EdaLab"));
 
 function referenceMetrics(track: EdaTrack) {
   return verifyEdaNetlist(track, buildReferenceNetlist(track))!;
@@ -95,9 +97,22 @@ function Mechanism() {
 }
 
 type DemoProps = { state: EdaDemoState; dispatch: Dispatch<EdaDemoAction> };
+type Draft = { track: EdaTrack; limits: EdaDesign["metrics"]; design?: EdaDesign };
 
 export function EdaBountyMarket({ demo }: { demo?: DemoProps }) {
   const { t } = useLocale();
+  const [draft, setDraft] = useState<Draft>(() => ({ track: initialTrack, limits: referenceMetrics(initialTrack) }));
+  const demoConsole = useRef<HTMLDivElement>(null);
+  const open = demo?.state.outcome ? undefined : demo?.state.bounty;
+  const trial = demo && {
+    track: open?.track,
+    locked: !!open && (demo.state.block >= open.deadline || (!!demo.state.commit && !demo.state.invalidSolution)),
+    useDesign(design: EdaDesign) {
+      setDraft({ track: design.track, limits: design.metrics, design });
+      demoConsole.current?.focus({ preventScroll: true });
+      demoConsole.current?.scrollIntoView({ block: "start" });
+    },
+  };
   return <div className="view-stack eda-market" data-eda-market={demo ? "demo" : "mainnet"}>
     <section className="page-heading eda-heading">
       <div>
@@ -105,50 +120,56 @@ export function EdaBountyMarket({ demo }: { demo?: DemoProps }) {
         <h1>{t("EDA 悬赏", "EDA Bounties")}</h1>
         <p>{t("为可验证的电路优化设立悬赏。经验证的设计可供所有人复用。", "Fund verifiable circuit improvements and make the winning design available to everyone.")}</p>
       </div>
-      {!demo && <a className="button button-primary" href="?demo=1#eda">
+      {demo ? <button className="button button-secondary" type="button" onClick={() => demoConsole.current?.scrollIntoView()}>
+        {t("前往模拟悬赏", "Open simulated bounty")} <ArrowRight size={16} aria-hidden="true" />
+      </button> : <a className="button button-primary" href="?demo=1#eda">
         {t("进入悬赏沙盒", "Try the bounty sandbox")} <ArrowRight size={16} aria-hidden="true" />
       </a>}
     </section>
-    <Tracks />
-    <Mechanism />
-    {demo ? <BountySimulation {...demo} /> : <section className="surface eda-open-soon">
+    <EdaLab trial={trial} />
+    {demo ? <div tabIndex={-1} ref={demoConsole}><BountySimulation {...demo} draft={draft} setDraft={setDraft} /></div> : <section className="surface eda-open-soon">
       <SectionTitle icon={Clock3} title={t("主网悬赏托管待开放", "Mainnet bounty escrow opens with the core engine")}
         description={t("两条验证赛道及其路由已上链。悬赏托管与链上结算将在核心引擎上线时开放。", "Both verifiers and the track router are on-chain. Escrow and settlement will open with the core engine.")} />
     </section>}
+    <Tracks />
+    <Mechanism />
   </div>;
 }
 
-function BountySimulation({ state, dispatch }: DemoProps) {
+function BountySimulation({ state, dispatch, draft, setDraft }: DemoProps & {
+  draft: Draft; setDraft: Dispatch<SetStateAction<Draft>>;
+}) {
   const { t } = useLocale();
-  const [track, setTrack] = useState<EdaTrack>(initialTrack);
+  const { track, limits, design } = draft;
   const reference = useMemo(() => referenceMetrics(track), [track]);
   const [asset, setAsset] = useState<EdaAsset>("OKB");
   const [amount, setAmount] = useState("2");
-  const [limits, setLimits] = useState(() => referenceMetrics(initialTrack));
   const { bounty, commit, outcome, block } = state;
   const finished = Boolean(outcome);
   const expired = bounty ? block >= bounty.deadline : false;
   const canReveal = Boolean(commit && block > commit.block && !expired && !finished && !state.invalidSolution);
   const canPublish = !bounty || finished;
-  const pay = (atomic: bigint) => `${formatUnits(atomic, 18)} ${bounty?.asset ?? asset}`;
+  const currency = bounty?.asset ?? asset;
+  const pay = (atomic: bigint) => `${formatUnits(atomic, edaDecimals(currency))} ${currency}`;
+  const selected = !canPublish && design?.track === bounty.track ? design : undefined;
+  const custom = commit?.fromLab;
 
   function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     dispatch({ type: "publish", form: {
-      track, asset, amount: parseEdaAmount(amount), maxGates: limits.gates,
+      track, asset, amount: parseEdaAmount(amount, asset), maxGates: limits.gates,
       maxDepth: limits.depth, maxArea: limits.area,
     } });
   }
 
   function chooseTrack(next: EdaTrack) {
-    setTrack(next);
-    setLimits(referenceMetrics(next));
+    setDraft({ track: next, limits: referenceMetrics(next) });
   }
 
   const inputs = [
     { key: "gates", label: t("最大门数", "Maximum gates") },
     { key: "depth", label: t("最大深度", "Maximum depth") },
-    { key: "area", label: t("最大面积", "Maximum area") },
+    { key: "area", label: t("面积代理上限", "Max area proxy") },
   ] as const;
 
   return <div className="eda-demo-grid">
@@ -167,43 +188,52 @@ function BountySimulation({ state, dispatch }: DemoProps) {
           </label>
           <label className="field">{t("托管金额", "Escrow amount")}
             <input type="text" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} required maxLength={31} />
+            <span className="eda-note">{t(`最多 ${edaDecimals(asset)} 位小数`, `Up to ${edaDecimals(asset)} decimal places`)}</span>
           </label>
         </div>
         <div className="eda-fields eda-limits">
           {inputs.map(({ key, label }) => <label className="field" key={key}>{label}
             <input type="number" min={1} max={0xffffffff} step={1} value={limits[key] || ""}
-              onChange={(event) => setLimits({ ...limits, [key]: Number(event.target.value) })} required />
+              onChange={(event) => setDraft({ ...draft, limits: { ...limits, [key]: Number(event.target.value) } })} required />
           </label>)}
         </div>
         <p className="eda-note">{t(
-          `参考网表：${reference.gates} 门 · 深度 ${reference.depth} · 面积 ${reference.area}`,
-          `Reference netlist: ${reference.gates} gates · depth ${reference.depth} · area ${reference.area}`,
+          `参考网表 · ${reference.gates} 门 · 深度 ${reference.depth} · 面积代理 ${reference.area}`,
+          `Reference · ${reference.gates} gates · depth ${reference.depth} · area proxy ${reference.area}`,
         )}</p>
-        <button className="button button-primary" type="submit" disabled={parseEdaAmount(amount) === 0n}>
+        {!!amount && parseEdaAmount(amount, asset) === 0n && <p className="eda-note" role="alert">{t("请检查托管金额与小数位数。", "Check the amount and decimal places.")}</p>}
+        <button className="button button-primary" type="submit" disabled={parseEdaAmount(amount, asset) === 0n}>
           {t("发布模拟悬赏", "Publish simulated bounty")} <ArrowRight size={15} aria-hidden="true" />
         </button>
       </form> : <dl className="eda-ledger">
         <div><dt>{t("赞助方已托管", "Sponsor escrow funded")}</dt><dd>{pay(bounty.amount)}</dd></div>
         <div><dt>{t("验证赛道", "Verification track")}</dt><dd>{EDA_TRACKS.find(({ id }) => id === bounty.track)?.label}</dd></div>
-        <div><dt>{t("门数 / 深度 / 面积上限", "Gates / depth / area limits")}</dt><dd>{bounty.maxGates} / {bounty.maxDepth} / {bounty.maxArea}</dd></div>
+        <div><dt>{t("门数 / 深度 / 面积代理上限", "Gates / depth / area proxy limits")}</dt><dd>{bounty.maxGates} / {bounty.maxDepth} / {bounty.maxArea}</dd></div>
         <div><dt>{t("截止区块", "Expiry block")}</dt><dd>#{bounty.deadline}</dd></div>
       </dl>}
     </section>
     <section className="surface eda-console">
       <SectionTitle icon={Layers3} title={t("提交、揭示与结算", "Commit, reveal and settle")}
         action={<span className="mode-tag">{t("模拟区块", "SIM BLOCK")} #{block}</span>} />
-      {!bounty ? <p className="eda-note">{t("发布悬赏后，在这里扮演解题者并提交参考网表。", "Publish a bounty to play the solver and submit the reference netlist here.")}</p> :
+      {design && (canPublish || (!expired && (!commit || state.invalidSolution))) && <div className="eda-commit">
+        <span>{t("实验室网表 · 仅本机", "Lab design · local simulation")} · {design.metrics.gates} NAND · {t("深度", "Depth")} {design.metrics.depth}</span>
+        <code>{design.hash}</code>
+        <button type="button" className="eda-link block" onClick={() => setDraft({ track, limits })}>{t("改用参考网表", "Use reference instead")}</button>
+      </div>}
+      {!bounty ? <p className="eda-note">{t("发布后，可提交参考网表或实验室中选中的设计。", "Publish a bounty, then commit the reference or your selected Lab design.")}</p> :
         <div className="eda-flow" data-eda-stage={outcome?.kind ?? (expired ? "expired" : commit ? canReveal ? "reveal" : "committed" : "published")}>
           {commit && !finished && <div className="eda-commit">
             <span>{t("提交哈希", "Commitment digest")} · #{commit.block}</span><code>{commit.digest}</code>
           </div>}
           {bounty && !finished && <div className="eda-actions">
-            {!expired && !commit && <button className="button button-primary" type="button"
-              onClick={() => dispatch({ type: "commit", salt: toHex(crypto.getRandomValues(new Uint8Array(32))) })}>{t("提交 Commit", "Commit")}</button>}
+            {!expired && (!commit || state.invalidSolution) && <button className="button button-primary" type="button"
+              onClick={() => dispatch({ type: "commit", salt: toHex(crypto.getRandomValues(new Uint8Array(32))), netlist: selected?.netlist })}>
+              {selected ? t("提交实验室网表", "Commit Lab design") : t("提交 Commit", "Commit")}
+            </button>}
             {!expired && commit && !canReveal && !state.invalidSolution && <button className="button button-secondary" type="button"
               onClick={() => dispatch({ type: "advance" })}>{t("推进模拟区块", "Advance block")}</button>}
             {!expired && commit && <button className="button button-primary" type="button" disabled={!canReveal}
-              onClick={() => dispatch({ type: "reveal" })}>{t("揭示参考网表", "Reveal reference netlist")}</button>}
+              onClick={() => dispatch({ type: "reveal" })}>{custom ? t("揭示实验室网表", "Reveal Lab design") : t("揭示参考网表", "Reveal reference netlist")}</button>}
             {!expired && <button className="button button-secondary" type="button"
               onClick={() => dispatch({ type: "expire" })}>{t("快进至到期", "Skip to deadline")}</button>}
             {expired && <button className="button button-primary" type="button" onClick={() => dispatch({ type: "refund" })}>
@@ -212,17 +242,21 @@ function BountySimulation({ state, dispatch }: DemoProps) {
           </div>}
           {!expired && commit && !canReveal && !finished && !state.invalidSolution &&
             <p className="eda-note">{t("揭示须在提交之后的区块进行。", "The reveal must take place in a later block than the commitment.")}</p>}
-          {!expired && state.invalidSolution && <p className="eda-note" role="alert">{t("参考网表未达到本次阈值。托管金额保持不变。", "The reference netlist missed the limits. Escrow remains funded.")}</p>}
+          {!expired && state.invalidSolution && <p className="eda-note" role="alert">{t("网表未达标，可在实验室更换设计后重新提交。托管金额保持不变。", "Design missed the limits. Select a new Lab design and commit again. Escrow remains funded.")}</p>}
           {expired && !finished && <p className="eda-note">{t("悬赏已到期，赞助方现在可取回全部托管资金。", "The bounty has expired. The sponsor can reclaim all escrowed funds.")}</p>}
           {outcome?.kind === "solved" && <div className="eda-payouts" aria-live="polite">
             <div><span>{t("解题者 · 85%", "Solver · 85%")}</span><strong>{pay(outcome.reward)}</strong></div>
             <div><span>{t("外部金库 · 15%", "External vault · 15%")}</span><strong>{pay(outcome.fee)}</strong><small>{t("进入 50/30/20 飞轮", "Enters the 50/30/20 allocation")}</small></div>
             <div className="eda-receipt">
-              <span><Check size={15} aria-hidden="true" />{t("参考网表已达标", "Reference netlist verified")}</span>
+              <span><Check size={15} aria-hidden="true" />{custom ? t("实验室网表已达标", "Lab design verified") : t("参考网表已达标", "Reference netlist verified")}</span>
               <p>{t(
-                `${outcome.metrics.gates} 门 · 深度 ${outcome.metrics.depth} · 面积 ${outcome.metrics.area}`,
-                `${outcome.metrics.gates} gates · depth ${outcome.metrics.depth} · area ${outcome.metrics.area}`,
+                `${outcome.metrics.gates} 门 · 深度 ${outcome.metrics.depth} · 面积代理 ${outcome.metrics.area}`,
+                `${outcome.metrics.gates} gates · depth ${outcome.metrics.depth} · area proxy ${outcome.metrics.area}`,
               )}</p>
+              {outcome.fee * 100n !== bounty.amount * 15n && <p>{t(
+                `金库份额按 ${currency} 最小单位向下取整，余量归解题者。`,
+                `The vault fee rounds down to the smallest ${currency} unit. The solver receives the remainder.`,
+              )}</p>}
               <code>{outcome.hash}</code>
               <a className="eda-link" download={`bounty-${bounty.id}.tapnet`}
                 href={`data:application/octet-stream;base64,${btoa(String.fromCharCode(...hexToBytes(outcome.netlist)))}`}>

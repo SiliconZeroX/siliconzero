@@ -37,29 +37,32 @@ export function LiveMpwMarketView({ blockNumber, genesisLive = false }: { blockN
   const [manualError, setManualError] = useState(false);
   const request = useRef<AbortController>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (automatic = false) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    setLoading(true);
+    if (!automatic) setLoading(true);
     setError(false);
     try {
       const snapshot = await readLiveMpwMarket(controller.signal);
       if (!controller.signal.aborted) {
         setMarket(snapshot);
-        setVisibleCount(VISIBLE_LISTINGS);
+        if (!automatic) setVisibleCount(VISIBLE_LISTINGS);
       }
     } catch {
       if (!controller.signal.aborted) setError(true);
     } finally {
-      if (!controller.signal.aborted) setLoading(false);
+      if (!controller.signal.aborted) { request.current = null; setLoading(false); }
     }
   }, []);
 
   useEffect(() => {
     if (!liveDeploymentConfigured) return;
     void load();
-    return () => request.current?.abort();
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === "visible" && !request.current) void load(true);
+    }, 60_000);
+    return () => { request.current?.abort(); window.clearInterval(poll); };
   }, [load]);
 
   function inspectListing(event: FormEvent<HTMLFormElement>) {
@@ -96,6 +99,11 @@ export function LiveMpwMarketView({ blockNumber, genesisLive = false }: { blockN
       {error && <p role="alert" className="inline-error">{t("X Layer 挂牌读取失败，请重试。", "Unable to read X Layer listings. Please try again.")}</p>}
       {market && <>
         <p className="mpw-live-source quiet">{t("X Layer 核验区块", "Verified at X Layer block")} {scannedBlock?.toLocaleString(numberLocale)} · {t("登记母板", "Registered boards")} {market.registeredCount.toLocaleString(numberLocale)}</p>
+        <div className="stat-grid three mt-3" data-market-stats>
+          <Stat label={t("开放挂牌", "Open listings")} value={market.complete ? market.listings.length : "—"} />
+          <Stat label={t("挂牌总槽位", "Listed capacity")} value={market.complete ? market.listings.reduce((n, row) => n + row.slots, 0) : "—"} />
+          <Stat label={t("剩余槽位", "Free slots")} value={market.complete && market.occupancy === "verified" ? market.listings.reduce((n, row) => n + (row.availableSlots ?? 0), 0) : "—"} />
+        </div>
         {market.occupancy !== "verified" && <p className="read-only-callout">{market.occupancy === "unconfigured"
           ? t("流片引擎待接入。当前可发布和查看外租条款。", "The fabrication engine is pending connection. You can publish and inspect rental terms now.")
           : t("暂时无法核验槽位占用。可继续查看已核验的外租条款。", "Slot occupancy is unavailable. You can still inspect verified rental terms.")}</p>}

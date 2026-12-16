@@ -12,6 +12,7 @@ import {
 import { useLocale } from "@/lib/locale";
 import { hasErrorCode, waitForRegistryReceipt } from "@/lib/prelaunchWallet";
 import { NODES } from "@/lib/protocolMath";
+import { QuicknetJob } from "./ProtocolMonitor";
 import { SectionTitle, shortAddress } from "./ui";
 import type { usePrelaunchWallet } from "./usePrelaunchWallet";
 
@@ -138,13 +139,14 @@ function LiveProbeControls({ chip, position, disabled, submit, report, refresh }
     <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-100"><Crosshair size={15} aria-hidden="true" />{t("24 小时探针", "24-hour probe")}</h3>
     <p className="text-xs text-slate-400">{t(`提交需 ${sil(chip.probeFee)} 和 1 枚探针。随机数认证后，用同一钱包揭示。`, `Commit with ${sil(chip.probeFee)} and one probe. Reveal with the same wallet once randomness is certified.`)}</p>
     {probe ? <div className="grid gap-2 text-xs text-slate-400" data-probe-pending>
+      <QuicknetJob key={probe.jobId} id={probe.jobId} expected={arena} />
       <p>{t("提交钱包", "Committed by")} {shortAddress(probe.hunter)}</p>
       <p>{t("随机数截止", "Randomness deadline")} {timeLabel(probe.entropyDeadline)} · {t("揭示截止", "Reveal deadline")} {timeLabel(probe.revealDeadline)}</p>
       <p role="status">{probe.ready === null ? t("暂未读到随机数状态。", "Randomness status is temporarily unavailable.")
         : probe.canExpire ? probe.ready ? t("揭示已到期，可按未命中结算。", "The reveal deadline passed. This probe can settle as a miss.")
           : t("随机数未及时认证，可退回费用与探针材料额度。", "Randomness timed out. Close the probe to refund the fee and credit one probe.")
           : probe.ready ? t("随机数已认证，提交者现在可揭示。", "Randomness is certified. The submitting wallet can now reveal.")
-            : t("正在等待 Orand 认证未来轮次。", "Waiting for Orand to certify the assigned epoch.")}</p>
+            : t("正在等待信标与锚定验证。", "Waiting for the beacon and block anchor.")}</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className="button button-secondary" onClick={refresh}>{t("更新探针状态", "Refresh probe status")}</button>
         {probe.canExpire && position && <button type="button" className="button button-secondary" disabled={disabled} onClick={() => void submit({ type: "expireProbe", chipId })}>
@@ -153,7 +155,7 @@ function LiveProbeControls({ chip, position, disabled, submit, report, refresh }
     </div> : chip.chip.probeUntil > timestamp ? <p className="text-xs text-slate-400">{t("当前探针结束", "Active probe ends")} {timeLabel(chip.chip.probeUntil)}</p>
       : chip.nextProbe > timestamp ? <p className="text-xs text-slate-400">{t("下一次允许提交", "Next commitment available")} {timeLabel(chip.nextProbe)}</p>
         : !genesisLive ? <p className="text-xs text-slate-400">{t("主网创世启动后开放探针。", "Probes open after mainnet Genesis starts.")}</p>
-          : !chip.activeEntropy ? <p className="text-xs text-slate-400">{t("Orand 随机数流暂不可用。", "The Orand randomness stream is unavailable.")}</p>
+          : !chip.activeEntropy ? <p className="text-xs text-slate-400">{t("随机源暂不可用。", "Entropy is unavailable.")}</p>
             : !chip.canProbe ? <p className="text-xs text-slate-400">{t("探针需对其他持有人的运行中芯片使用。", "Choose an active chip held by another wallet.")}</p>
               : position && !funded ? <p className="text-xs amber-text">{t("钱包的 SIL 或探针不足。", "The wallet needs more SIL or a probe.")}</p>
                 : position && needsApproval && <button className="button button-secondary justify-self-start" type="button" disabled={disabled} onClick={() => void submit({ type: "approve", chipId, purpose: "probe", fee: chip.probeFee })}>{t(`授权 ${sil(chip.probeFee)}`, `Approve ${sil(chip.probeFee)}`)}</button>}

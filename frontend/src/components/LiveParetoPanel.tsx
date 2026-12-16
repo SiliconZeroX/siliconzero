@@ -5,10 +5,11 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from "react"
 import { formatUnits, isAddressEqual, isHex, type Address, type Hash } from "viem";
 import { xLayer } from "@/config/chains";
 import {
-  type LiveBlueprint, type LiveMulDesign, type LiveParetoAction, type LiveParetoFrontier, type LivePurchaseQuote,
-  liveParetoConfigured, MAX_MUL_NETLIST_BYTES, parseBlueprintPrice, parseMulNetlist,
-  readLiveParetoFrontier, readLivePurchaseQuote, sendLiveParetoAction, verifyLiveMulDesign,
+  type LiveBlueprint, type LiveDesign, type LiveParetoAction, type LiveParetoFrontier, type LivePurchaseQuote,
+  liveParetoConfigured, parseBlueprintPrice, parseTrackNetlist,
+  readLiveParetoFrontier, readLivePurchaseQuote, sendLiveParetoAction, verifyLiveDesign,
 } from "@/lib/livePareto";
+import { EDA_TRACKS, type EdaTrack } from "@/lib/edaBounty";
 import { useLocale } from "@/lib/locale";
 import { hasErrorCode, waitForRegistryReceipt } from "@/lib/prelaunchWallet";
 import { Empty, SectionTitle, shortAddress, Stat } from "./ui";
@@ -65,14 +66,14 @@ function BlueprintPurchase({ design, buyer, disabled, submit, receiptHash }: {
   const [quote, setQuote] = useState<LivePurchaseQuote>();
   const [checked, setChecked] = useState(false);
   const [reading, setReading] = useState(false);
-  const { author, fingerprint, price } = design;
+  const { author, fingerprint, price, trackName } = design;
   const refresh = useCallback(async () => {
     setChecked(true);
     setReading(true);
-    try { setQuote(await readLivePurchaseQuote({ author, fingerprint, price }, buyer)); }
+    try { setQuote(await readLivePurchaseQuote({ trackName, author, fingerprint, price }, buyer)); }
     catch { setQuote(undefined); }
     finally { setReading(false); }
-  }, [author, buyer, fingerprint, price]);
+  }, [author, buyer, fingerprint, price, trackName]);
   const lastReceipt = useRef(receiptHash);
   useEffect(() => {
     if (lastReceipt.current === receiptHash) return;
@@ -103,11 +104,13 @@ function BlueprintPurchase({ design, buyer, disabled, submit, receiptHash }: {
 
 export function LiveParetoPanel({ mode, wallet }: { mode: "pqc" | "ip"; wallet?: Wallet }) {
   const { t, locale } = useLocale();
+  const [trackName, setTrack] = useState<EdaTrack>("PoD-Mul4x6");
+  const selected = EDA_TRACKS.find(s => s.id === trackName)!;
   const [frontier, setFrontier] = useState<LiveParetoFrontier>();
   const [reading, setReading] = useState(liveParetoConfigured);
   const [unavailable, setUnavailable] = useState(false);
   const [file, setFile] = useState<File>();
-  const [design, setDesign] = useState<LiveMulDesign>();
+  const [design, setDesign] = useState<LiveDesign>();
   const [checking, setChecking] = useState(false);
   const [invalidFile, setInvalidFile] = useState(false);
   const [pending, setPending] = useState<Hash>();
@@ -124,14 +127,14 @@ export function LiveParetoPanel({ mode, wallet }: { mode: "pqc" | "ip"; wallet?:
     setReading(true);
     setUnavailable(false);
     try {
-      const data = await readLiveParetoFrontier();
+      const data = await readLiveParetoFrontier(trackName);
       if (job === loading.current.revision) setFrontier(data);
     } catch {
       if (job === loading.current.revision) { setFrontier(undefined); setUnavailable(true); }
     } finally {
       if (job === loading.current.revision) setReading(false);
     }
-  }, []);
+  }, [trackName]);
 
   useEffect(() => {
     const request = loading.current;
@@ -148,8 +151,8 @@ export function LiveParetoPanel({ mode, wallet }: { mode: "pqc" | "ip"; wallet?:
     setChecking(true);
     setInvalidFile(false);
     try {
-      if (file.size > MAX_MUL_NETLIST_BYTES) throw new Error("Netlist exceeds verifier limit.");
-      setDesign(await verifyLiveMulDesign(parseMulNetlist(new Uint8Array(await file.arrayBuffer()))));
+      if (file.size > 16 + 7 * selected.maxGates) throw new Error("Netlist exceeds verifier limit.");
+      setDesign(await verifyLiveDesign(trackName, parseTrackNetlist(trackName, new Uint8Array(await file.arrayBuffer()))));
     } catch {
       setDesign(undefined);
       setInvalidFile(true);
@@ -184,8 +187,8 @@ export function LiveParetoPanel({ mode, wallet }: { mode: "pqc" | "ip"; wallet?:
   }
 
   const connected = wallet?.connection;
-  const verifiedTrack = Boolean(frontier?.mulVerifier);
-  const walletActions = verifiedTrack;
+  const verifiedTrack = Boolean(frontier?.leafVerifier);
+  const walletActions = verifiedTrack && frontier?.genesisState === "live";
 
   async function submit(action: LiveParetoAction) {
     if (!wallet || !connected || !walletActions || locked.current || pendingHash.current || readPending()) return;
@@ -194,7 +197,7 @@ export function LiveParetoPanel({ mode, wallet }: { mode: "pqc" | "ip"; wallet?:
     setNotice(undefined);
     setLastHash(undefined);
     try {
-      const hash = await sendLiveParetoAction(action, connected, () => loading.current.mounted ? wallet.current.current : null);
+      const hash = await sendLiveParetoAction(trackName, action, connected, () => loading.current.mounted ? wallet.current.current : null);
       pendingHash.current = hash;
       savePending(hash);
       setPending(hash);
@@ -220,29 +223,37 @@ export function LiveParetoPanel({ mode, wallet }: { mode: "pqc" | "ip"; wallet?:
   return <section className="surface tool-panel min-w-0" data-live-pareto={mode}>
     <SectionTitle icon={mode === "pqc" ? Binary : FileCheck2} title={mode === "pqc" ? t("PoAD 链上设计前沿", "On-chain PoAD design frontier") : t("PoAD 蓝图挂牌", "PoAD blueprint listings")}
       description={mode === "pqc"
-        ? (liveParetoConfigured ? t("PoD Mul4×6 验证 1,024 组输入，并记录门数、深度和面积。", "PoD Mul4×6 verifies 1,024 input combinations and records gates, depth, and area.") : undefined)
+        ? (liveParetoConfigured ? t("分别穷举乘法器与 AES，面积代理为门数 × 4。", "Exhaustive Mul and AES tracks. Area proxy = 4 × NAND count.") : undefined)
         : t("已核验设计的作者可在链上报价。创世启动、钱包持有足量 SIL 后，可购买已挂牌的许可。", "Authors of verified designs can set an on-chain price. Once Genesis is active, a wallet with enough SIL can buy a listed license.")}
       action={liveParetoConfigured && <button type="button" className="button button-secondary" onClick={() => void refresh()} disabled={reading || sending}><RefreshCw size={14} aria-hidden="true" />{t("刷新", "Refresh")}</button>} />
+    {liveParetoConfigured && <div className="inline-actions my-3">
+      {EDA_TRACKS.map(s => <button key={s.id} type="button" disabled={busy} aria-pressed={s.id === trackName}
+        className={s.id === trackName ? "button button-primary" : "button button-secondary"}
+        onClick={() => { if (s.id !== trackName) {
+          setTrack(s.id); setFrontier(undefined); setFile(undefined); setDesign(undefined); setInvalidFile(false); setReading(true);
+        } }}>{s.label}</button>)}
+    </div>}
     {!liveParetoConfigured ? <Empty>{t("当前主网尚未接入 PoAD 合约。", "The PoAD contract is pending mainnet integration.")}</Empty>
       : reading && !frontier ? <p role="status" className="quiet">{t("正在核验主网合约并读取前沿。", "Verifying mainnet contracts and reading the frontier.")}</p>
       : unavailable ? <Empty>{t("暂未核验 PoAD 合约连接。请刷新后重试。", "PoAD contract links could not be verified. Refresh and retry.")}</Empty>
-      : frontier && !frontier.mulVerifier ? <Empty>{t("PoD Mul4×6 验证器待核验。", "The PoD Mul4×6 verifier awaits verification.")}</Empty>
+      : frontier && !frontier.leafVerifier ? <Empty>{t("验证器待核验。", "The verifier awaits verification.")}</Empty>
       : frontier && <>
         <p className="quiet break-all text-sm"><a className="text-cyan-200" href={`${explorer}/address/${frontier.address}`} target="_blank" rel="noreferrer">PoAD <ArrowUpRight size={13} className="inline" aria-hidden="true" /></a>{" · "}{t("区块", "Block")} {frontier.blockNumber.toLocaleString(locale === "zh" ? "zh-CN" : "en-US")}</p>
         {mode === "pqc" && verifiedTrack && <form onSubmit={checkFile} className="my-4 space-y-3">
-          <label className="field">{t("PoD Mul4×6 网表文件（.tapnet）", "PoD Mul4×6 netlist file (.tapnet)")}
-            <input className="max-w-full" type="file" accept=".tapnet,application/octet-stream" disabled={busy}
+          <label className="field">{t("网表文件（.tapnet）", "netlist file (.tapnet)")}
+            <input key={trackName} className="max-w-full" type="file" accept=".tapnet,application/octet-stream" disabled={busy}
               onChange={(event) => { setFile(event.target.files?.[0]); setDesign(undefined); setInvalidFile(false); }} />
           </label>
+          <p className="quiet text-xs">{t("核验会向公共 RPC 发送完整网表，请勿使用保密设计。", "Verification sends all circuit bytes to a public RPC. Use public designs only.")}</p>
           <button type="submit" className="button button-secondary" disabled={!file || busy || Boolean(design)}>{checking ? t("正在核验…", "Verifying…") : t("读取链上验证结果", "Verify using the on-chain verifier")}</button>
-          {invalidFile && <p className="text-sm amber-text" role="alert">{t("无法验证此文件。请选择有效的 PoD Mul4×6 TAPNET 文件。", "Verification failed. Choose a valid PoD Mul4×6 TAPNET file.")}</p>}
+          {invalidFile && <p className="text-sm amber-text" role="alert">{t("无法验证此文件。请选择有效的 TAPNET 文件。", "Verification failed. Choose a valid TAPNET file.")}</p>}
           {design && <div className="inner-card">
             <div className="stat-grid three"><Stat label={t("门数", "Gates")} value={design.gates} /><Stat label={t("深度", "Depth")} value={design.depth} /><Stat label={t("面积指标", "Area metric")} value={design.area} /></div>
             <p className="quiet mt-2 break-all text-xs" title={design.fingerprint}>{t("设计指纹", "Design fingerprint")} {design.fingerprint}</p>
-            <button type="button" className="button button-primary mt-3" disabled={!connected || busy} onClick={() => void submit({ type: "submit", design })}>{t("提交设计到主网", "Submit design to mainnet")}</button>
+            <button type="button" className="button button-primary mt-3" disabled={!walletActions || !connected || busy} onClick={() => void submit({ type: "submit", design })}>{t("提交设计到主网", "Submit design to mainnet")}</button>
             <p className="quiet mt-2 text-xs">{frontier.genesisState === "live"
               ? t("交易需支付网络 Gas，奖励由主网前沿变化与奖励池余额决定。", "Network gas applies. Rewards depend on the change to the mainnet frontier and the reward pool balance.")
-              : t("交易需支付网络 Gas。创世前通过的设计奖励为 0 SIL，指纹将被记录，创世后不会补发奖励。", "Network gas applies. A design accepted before Genesis earns 0 SIL. Its fingerprint is recorded and earns no retroactive reward.")}</p>
+              : t("创世前仅限读取验证结果。", "Read-only verification until Genesis.")}</p>
           </div>}
         </form>}
         {walletActions && wallet && !connected && <div className="inline-actions my-3">

@@ -100,18 +100,24 @@ export function LaunchBanner({ sandbox = false, mainnet }: { sandbox?: boolean; 
   </section>;
 }
 
-export function ActivationProgress({ activationCount, source }: { activationCount: bigint | null; source: ActivationSource }) {
+export function ActivationProgress({ activationCount, source, verified }: {
+  activationCount: bigint | null; source: ActivationSource; verified?: { active: number; stale: number };
+}) {
   const { t } = useLocale();
   const progress = describeActivationProgress(activationCount);
   const [zhStatus, enStatus] = activationStatus[source];
   return <section className="launch-progress" aria-labelledby="test1-activation-caption">
     <div className="launch-progress-copy">
       <p id="test1-activation-caption">{t("创世预激活进度", "Genesis activation progress")}</p>
-      <span>{t(zhStatus, enStatus)}{progress.reached && t(" · 里程碑已达成", " · milestone reached")}</span>
+      <span>{source === "registry" && verified
+        ? t(`登记中有效 ${verified.active} · 待同步 ${verified.stale}`, `${verified.active} active · ${verified.stale} pending sync`)
+        : t(zhStatus, enStatus)}{progress.reached && (source === "registry"
+          ? t(" · 登记达标", " · registration target reached")
+          : t(" · 里程碑已达成", " · milestone reached"))}</span>
     </div>
     <p className="activation-total"><strong>{progress.label}</strong><span> / 1,000</span></p>
     <div className="launch-meter-shell">
-      <progress className="launch-progress-meter" aria-label={t("TapeCode-Test1 激活进度", "TapeCode-Test1 activation progress")} aria-valuetext={activationCount === null ? t("登记数量待核验", "Registration count pending verification") : t(`已激活 ${progress.label} / 1,000 张`, `${progress.label} of 1,000 activated`)} max={TEST1_ACTIVATION_TARGET} value={progress.value} />
+      <progress className="launch-progress-meter" aria-label={t("TapeCode-Test1 激活进度", "TapeCode-Test1 activation progress")} aria-valuetext={activationCount === null ? t("登记数量待核验", "Registration count pending verification") : t(`已登记 ${progress.label} / 1,000 张`, `${progress.label} of 1,000 registered`)} max={TEST1_ACTIVATION_TARGET} value={progress.value} />
     </div>
     <small>{t("零锁仓 · 达标后提前 48 小时公示开挖时间", "Zero lockup · launch announced 48h ahead after reaching the target")}</small>
   </section>;

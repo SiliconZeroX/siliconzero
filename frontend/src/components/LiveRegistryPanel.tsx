@@ -1,13 +1,16 @@
 import { ArrowRight, ArrowUpRight, Binary, CircuitBoard, Clock3, RefreshCw, ShieldCheck, Wallet } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { type Hash, isAddressEqual } from "viem";
+import { type Hash, isAddressEqual, parseEventLogs } from "viem";
 import { xLayer } from "@/config/chains";
+import { liveDeployment } from "@/config/prelaunch";
+import { test1UnregisteredEvent } from "@/lib/abis";
 import { useLocale } from "@/lib/locale";
 import { type LiveSnapshot, type LiveToken, type WalletTest1, readLiveSnapshot, readLiveToken, readWalletTest1 } from "@/lib/prelaunchClient";
 import { type RegistryAction, type WalletConnection, hasErrorCode, sendRegistryAction, switchToXLayer, transactionMessage, waitForRegistryReceipt } from "@/lib/prelaunchWallet";
 import { readTest1Netlist, type NetlistProof } from "@/lib/tapeNetlist";
 import { readCachedWalletIds, saveWalletIds } from "@/lib/walletTest1Cache";
 import { TapeNetlistProof } from "./TapeNetlistProof";
+import { BoardHistory, RegistryInsights, useBoardReport, WalletActivity } from "./RegistryInsights";
 import type { usePrelaunchWallet } from "./usePrelaunchWallet";
 import { Empty, SectionTitle, shortAddress, Stat } from "./ui";
 
@@ -80,7 +83,7 @@ function formatGenesisTime(value: bigint) {
 
 
 type WalletLookup = { account: WalletConnection["account"]; result?: WalletTest1; loading: boolean };
-type Failure = "declined" | "walletBusy" | "reverted" | "replaced" | "failed";
+type Failure = "declined" | "walletBusy" | "reverted" | "replaced" | "failed" | "unchanged";
 type Transaction = {
   account: WalletConnection["account"];
   action: RegistryAction;
@@ -118,6 +121,7 @@ function MpwOptions({ token, disabled, onSubmit }: {
 function RegistryProgress({ transaction, onCheck }: { transaction: Transaction; onCheck: () => void }) {
   const { t } = useLocale();
   const failures = {
+    unchanged: t("交易已确认，但没有相应的登记移除记录，请刷新复核。", "Confirmed without a matching removal event. Refresh to check the registration."),
     declined: t("已取消钱包签名。", "The wallet request was declined."),
     walletBusy: t("钱包有待确认的请求，请在钱包里处理。", "Open your wallet to respond to the pending request."),
     reverted: t("这笔交易已在链上回退。", "The transaction reverted on-chain."),
@@ -131,7 +135,12 @@ function RegistryProgress({ transaction, onCheck }: { transaction: Transaction; 
     submitted: transaction.waitingForReceipt
       ? t("交易已提交，等待 RPC 回执。", "Submitted. Waiting for the RPC receipt.")
       : t("X Layer 打包中", "Confirming on X Layer"),
-    confirmed: transaction.action.type === "stake" ? t("登记成功", "Registration confirmed") : t("MPW 设置已保存", "MPW settings saved"),
+    confirmed: {
+      stake: t("登记成功", "Registration confirmed"),
+      mpw: t("MPW 设置已保存", "MPW settings saved"),
+      unregister: t("已取消登记", "Registration removed"),
+      sync: t(`#${transaction.action.tokenId} 已同步`, `#${transaction.action.tokenId} synchronized`),
+    }[transaction.action.type],
     failed: failures[transaction.failure ?? "failed"],
   }[transaction.phase];
   return <div className={"live-transaction " + (transaction.phase === "failed" ? "inline-error" : "")} role={transaction.phase === "failed" ? "alert" : "status"}>
@@ -146,11 +155,13 @@ export function LiveRegistryPanel({ wallet, registry, onVerifiedProof, onWalletP
   registry: ReturnType<typeof useRegistrySnapshot>;
   onVerifiedProof: (proof: NetlistProof) => void;
   onWalletProof?: (proof: NetlistProof | undefined) => void;
-  render: (panels: { assets: ReactNode; verification: ReactNode; network: ReactNode }) => ReactNode;
+  render: (panels: { assets: ReactNode; verification: ReactNode; network: ReactNode; registryStats: ReactNode;
+    verified?: { active: number; stale: number } }) => ReactNode;
 }) {
   const { locale, t } = useLocale();
   const { connection, current: walletCurrent } = wallet;
   const { snapshot, error, loading, refresh } = registry;
+  const boardStats = useBoardReport(snapshot);
   const account = connection?.account;
   const registryReady = Boolean(snapshot);
   const [lookup, setLookup] = useState<WalletLookup>();
@@ -175,7 +186,7 @@ export function LiveRegistryPanel({ wallet, registry, onVerifiedProof, onWalletP
   const active = tokens.filter((token) => token.active);
   const waiting = Object.values(transactions).some((tx) => tx.phase === "submitted");
   const busy = running || waiting;
-  const canWrite = registryReady && Boolean(connection) && !busy && !wallet.busy;
+  const canWrite = registryReady && Boolean(connection) && !busy && !wallet.busy && !inventoryLookup?.loading;
   const numberLocale = locale === "zh" ? "zh-CN" : "en-US";
   const tiers = [t("标准 DUV", "Standard DUV"), t("先进 DUV", "Advanced DUV"), t("浸没式 DUV", "Immersion DUV"), t("旗舰 EUV", "Flagship EUV")];
   const genesisStates = {
@@ -212,6 +223,18 @@ export function LiveRegistryPanel({ wallet, registry, onVerifiedProof, onWalletP
     });
     return () => controller.abort();
   }, [account, registryReady, lookupRevision, walletCurrent]);
+
+  // Recheck custody even if balanceOf is unchanged (for example, two NFTs were exchanged).
+  // Skip background tabs, scans already running and wallet prompts.
+  useEffect(() => {
+    if (!account || !registryReady || busy || inventoryLookup?.loading) return;
+    const refreshAssets = () => {
+      if (document.visibilityState === "visible" && !pendingAction.current) setLookupRevision(value => value + 1);
+    };
+    const timer = window.setInterval(refreshAssets, 60_000);
+    document.addEventListener("visibilitychange", refreshAssets);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refreshAssets); };
+  }, [account, registryReady, busy, inventoryLookup?.loading]);
 
   async function inspect(tokenId: bigint) {
     const serial = ++inspectionRevision.current;
@@ -270,7 +293,10 @@ export function LiveRegistryPanel({ wallet, registry, onVerifiedProof, onWalletP
       return false;
     }
 
-    putTransaction({ ...tx, hash, phase: "confirmed", waitingForReceipt: false });
+    const removal = tx.action.type === "sync" || tx.action.type === "unregister";
+    const removed = !removal || parseEventLogs({ abi: [test1UnregisteredEvent], logs: receipt.logs })
+      .some(log => liveDeployment && isAddressEqual(log.address, liveDeployment.registry) && log.args.tokenId === tx.action.tokenId);
+    putTransaction({ ...tx, hash, phase: removed ? "confirmed" : "failed", failure: removed ? undefined : "unchanged", waitingForReceipt: false });
     const latest = await refresh();
     try {
       const block = latest && latest.blockNumber > receipt.blockNumber ? latest.blockNumber : receipt.blockNumber;
@@ -280,7 +306,7 @@ export function LiveRegistryPanel({ wallet, registry, onVerifiedProof, onWalletP
         const known = current.result.tokens.filter((row) => row.tokenId !== token.tokenId);
         const owned = isAddressEqual(token.owner, tx.account) ? [...known, token] : known;
         owned.sort((a, b) => a.tokenId < b.tokenId ? -1 : a.tokenId > b.tokenId ? 1 : 0);
-        return { ...current, result: { ...current.result, tokens: owned, complete: BigInt(owned.length) === current.result.balance } };
+        return { ...current, result: { ...current.result, blockNumber: block, tokens: owned, complete: BigInt(owned.length) === current.result.balance } };
       });
       setCandidate((current) => current?.tokenId === token.tokenId ? token : current);
     } catch {
@@ -291,6 +317,16 @@ export function LiveRegistryPanel({ wallet, registry, onVerifiedProof, onWalletP
 
   async function submit(actions: readonly RegistryAction[]) {
     if (!canWrite || !connection || pendingAction.current || unconfirmed.current || !actions.length) return;
+    for (const action of actions) {
+      if (action.type === "unregister" && !window.confirm(t(
+        `确认取消 Test1 #${action.tokenId} 的主网登记？这会移除登记权重及外租设置。NFT 仍留在钱包，需支付网络费。`,
+        `Remove Test1 #${action.tokenId} from the mainnet Registry? Registration weight and MPW listings will be removed. Your NFT stays in your wallet. Network fees apply.`,
+      ))) return;
+      if (action.type === "sync" && !window.confirm(t(
+        `确认在主网同步 #${action.tokenId}？这会移除转手前的失效登记。不会为新持有人登记或转移 NFT。你需支付网络费。`,
+        `Sync #${action.tokenId} on mainnet? This clears the previous holder’s stale registration. It does not register the new owner or transfer the NFT. You pay the network fee.`,
+      ))) return;
+    }
     pendingAction.current = true;
     setRunning(true);
     try {
@@ -360,8 +396,16 @@ export function LiveRegistryPanel({ wallet, registry, onVerifiedProof, onWalletP
         {available.length >= 2 && <button className="button button-primary" type="button" disabled={!canWrite}
           onClick={() => void submit(available.map(({ tokenId }) => ({ type: "stake", tokenId })))}>{t(`依次全部登记（${available.length} 张）`, `Register all in order (${available.length})`)}</button>}
       </div>}
+      {tokens.length > 0 && <div className="stat-grid three mt-3">
+        <Stat label={t("已登记权重", "Registered weight")} value={active.some(token => token.genesisHashrate === null) ? "—" :
+          `${(Number(active.reduce((sum, token) => sum + (token.genesisHashrate ?? 0n), 0n)) / 10_000).toLocaleString(numberLocale, { maximumFractionDigits: 4 })} H/s`} />
+        <Stat label={t("MPW 挂牌", "MPW listings")} value={active.filter(token => token.marketOpen).length} />
+        <Stat label={t("挂牌总槽位", "Listed capacity")} value={active.some(token => token.marketOpen && token.tier === null) ? "—"
+          : active.reduce((sum, token) => sum + (token.marketOpen && token.tier !== null ? [1, 2, 3, 5][token.tier] : 0), 0)} />
+      </div>}
+      {account && inventory && <WalletActivity key={account} account={account} inventory={inventory} />}
       {queue && <p className="read-only-callout" role="status">{t(`正在登记 ${queue.index}/${queue.total} · #${queue.tokenId}`, `Registering ${queue.index}/${queue.total} · #${queue.tokenId}`)}</p>}
-      {outstandingOutsideCards && <RegistryProgress transaction={outstanding} onCheck={() => void checkReceipt()} />}
+      {outstandingOutsideCards && (outstanding.action.type !== "sync" || outstanding.account !== account) && <RegistryProgress transaction={outstanding} onCheck={() => void checkReceipt()} />}
       {tokens.length > 0 && <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
         {[...available, ...active].map((token) => {
           const { tokenId, tier, genesisHashrate } = token;
@@ -380,10 +424,18 @@ export function LiveRegistryPanel({ wallet, registry, onVerifiedProof, onWalletP
                 onClick={() => void submit([{ type: "stake", tokenId }])}>{t("一键登记（零锁仓）", "Register with zero lockup")}</button>}
               {token.active && <span className="rounded-full bg-emerald-400/10 px-2 py-1 text-xs font-semibold text-emerald-300">{t("已激活", "Active")}</span>}
             </div>
+            {token.stale && <p className="mt-2 text-sm text-amber-200">{t("旧登记待同步。直接登记即可更新持有人。", "Stale registration. Register to update the holder directly.")}</p>}
+            {tier !== null && <p className="mt-1 text-sm text-slate-300">
+              {t(`${[1, 2, 3, 5][tier]} 个 MPW 槽位`, `${[1, 2, 3, 5][tier]} MPW slots`)}
+              {token.active && (token.marketOpen ? t(` · 挂牌中 ${token.feeBps / 100}%`, ` · Listed at ${token.feeBps / 100}%`) : t(" · 未挂牌", " · Not listed"))}
+            </p>}
             {token.active && <details className="mt-2">
               <summary className="cursor-pointer text-sm text-cyan-300">{t("配置 MPW 招租", "Configure MPW rental")}</summary>
               <MpwOptions key={`${token.feeBps}:${token.marketOpen}`} token={token} disabled={!canWrite} onSubmit={(action) => void submit([action])} />
             </details>}
+            {inventory && <BoardHistory key={`${account}:${tokenId}:${token.version}`} tokenId={tokenId} block={inventory.blockNumber} />}
+            {token.active && <button className="mt-3 cursor-pointer text-sm text-slate-400 hover:text-rose-200 disabled:opacity-50" type="button" disabled={!canWrite}
+              onClick={() => void submit([{ type: "unregister", tokenId, version: token.version }])}>{t("取消登记", "Unregister")}</button>}
             {selectedProof && <p className="read-only-callout" role="status">{{
               loading: t("正在核验 TapeRelay 网表…", "Verifying the TapeRelay netlist…"),
               verified: t("SHA-256 已核验 · 已更新 GDSII 显微镜", "SHA-256 verified · GDSII microscope updated"),
@@ -433,7 +485,7 @@ export function LiveRegistryPanel({ wallet, registry, onVerifiedProof, onWalletP
         action={<button className="button button-secondary" type="button" disabled={loading} onClick={() => void refresh()}><RefreshCw size={15} />{t("刷新 X Layer", "Refresh X Layer")}</button>} />
       <div className="stat-grid four">
         <Stat label={t("已登记的 Test1", "Registered Test1 count")} value={snapshot?.registeredCount.toLocaleString(numberLocale) ?? "—"} />
-        <Stat label={t("创世状态", "Genesis state")} value={snapshot ? genesisStates[snapshot.genesisState] : t("待核验", "Unverified")} />
+        <Stat label={t("创世状态", "Genesis state")} value={snapshot?.awaitingBinding ? t("等待矿池绑定", "Awaiting pool binding") : snapshot ? genesisStates[snapshot.genesisState] : t("待核验", "Unverified")} />
         <Stat label={t("创世时间", "Genesis time")} value={snapshot ? formatGenesisTime(snapshot.genesisStartTime) : "—"} />
         <Stat label={t("已核验区块", "Verified at block")} value={snapshot?.blockNumber.toLocaleString(numberLocale) ?? "—"} />
       </div>
@@ -441,5 +493,9 @@ export function LiveRegistryPanel({ wallet, registry, onVerifiedProof, onWalletP
       {error && <p className="inline-error" role="alert">{t("暂时无法核验主网合约，请刷新 X Layer 重试。", "Mainnet contract verification is temporarily unavailable. Refresh X Layer to retry.")}</p>}
     </section>;
 
-  return render({ assets, verification, network });
+  const syncProgress = Object.values(transactions).filter(tx => tx.action.type === "sync" && tx.account === account)
+    .map(tx => <RegistryProgress key={String(tx.action.tokenId)} transaction={tx} onCheck={() => void checkReceipt()} />);
+  const registryStats = <RegistryInsights {...boardStats} connected={Boolean(account)} disabled={!canWrite}
+    onSync={action => void submit([action])} progress={syncProgress} />;
+  return render({ assets, verification, network, registryStats, verified: boardStats.verified });
 }

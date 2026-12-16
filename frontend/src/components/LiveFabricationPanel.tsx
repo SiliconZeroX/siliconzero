@@ -5,20 +5,22 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { formatUnits, isAddress, type Address, type Hash } from "viem";
 import { xLayer } from "@/config/chains";
 import {
-  confirmedChipAction, confirmedFabricationId, fabricationAvailable, fabricationNodes, liveFabricationConfigured, LiveFabricationError,
+  claimRefund, readRefund, confirmedChipAction, confirmedFabricationId, fabricationAvailable, fabricationNodes, liveFabricationConfigured, LiveFabricationError,
   type FabricationDraft, type LiveChipAction, type LiveFabricationAction, type LiveFabricationChip, type LiveFabricationQuote,
   parseFabricationBlueprint, parseFabricationChipId, readLiveFabricationChip, readLiveFabricationQuote, sendLiveChipAction, sendLiveFabricationAction,
 } from "@/lib/liveFabrication";
+import { exitMethods, type ExitKind } from "@/lib/exitTerms";
 import { useLocale } from "@/lib/locale";
 import { hasErrorCode, waitForRegistryReceipt } from "@/lib/prelaunchWallet";
 import type { NetlistProof } from "@/lib/tapeNetlist";
+import { QuicknetJob } from "./ProtocolMonitor";
 import { Empty, SectionTitle, shortAddress, Stat } from "./ui";
 import type { usePrelaunchWallet } from "./usePrelaunchWallet";
 
 type Wallet = ReturnType<typeof usePrelaunchWallet>;
 type Pending = { hash: Hash; kind: LiveFabricationAction["kind"] | LiveChipAction["kind"]; engine: Address; account: Address; chipId?: string };
 type Status = "invalid" | "unavailable" | "checking" | "sign" | "confirming" | "confirmed" | "declined" | "walletBusy" | "changed" | "failed"
-  | "fabricated" | "yieldFailure" | "cancelled" | "shielded";
+  | "fabricated" | "yieldFailure" | "cancelled" | "shielded" | "annealed" | "reforged" | "withdrawn";
 const explorer = xLayer.blockExplorers.default.url;
 const pendingKey = "siliconzero:live-fabrication:196:v1";
 
@@ -29,7 +31,7 @@ function loadPending(): Pending | undefined {
     const item = JSON.parse(raw);
     if (!/^0x[0-9a-f]{64}$/i.test(item.hash ?? "") || !isAddress(item.engine ?? "") || !isAddress(item.account ?? "")) return;
     if (["approveFabSil", "approveFabBem", "request", "approveMaterial", "buyMaterial"].includes(item.kind)) return item as Pending;
-    if (["resolve", "cancel", "shield"].includes(item.kind) && typeof item.chipId === "string") {
+    if (["resolve", "cancel", "shield", ...Object.keys(exitMethods)].includes(item.kind) && typeof item.chipId === "string") {
       parseFabricationChipId(item.chipId);
       return item as Pending;
     }
@@ -52,6 +54,7 @@ export function LiveFabricationPanel({ wallet, proof, selectedBoardId }: {
   const proofKey = proof ? [proof.tokenId, proof.sha256].join(":") : "";
   const [manualGates, setManualGates] = useState<{ proofKey: string; value: string }>();
   const [node, setNode] = useState(3);
+  const [useCredit, setUseCredit] = useState(false);
   const [calibrated, setCalibrated] = useState(false);
   const [payBem, setPayBem] = useState(false);
   const [blueprintInput, setBlueprintInput] = useState("");
@@ -78,11 +81,11 @@ export function LiveFabricationPanel({ wallet, proof, selectedBoardId }: {
 
   const connected = wallet?.connection;
   const gates = manualGates?.proofKey === proofKey ? manualGates.value : proof?.netlist.gates.length.toString() ?? "";
-  const draft = {
+  const draft = { useCredit,
     gates: /^\d{1,5}$/.test(gates) ? Number(gates) : 0, node, calibrated, payBem,
     boardId: selectedBoardId === undefined ? undefined : /^[0-9]{1,5}$/.test(selectedBoardId) ? BigInt(selectedBoardId) : 0n,
   } satisfies FabricationDraft;
-  const draftKey = [proofKey, gates, node, calibrated, payBem, selectedBoardId, connected?.account, blueprintInput].join("/");
+  const draftKey = [useCredit, proofKey, gates, node, calibrated, payBem, selectedBoardId, connected?.account, blueprintInput].join("/");
   const chipKey = [chipInput, connected?.account].join("/");
   const quote = checked?.key === draftKey ? checked.data : undefined;
   const chip = chipChecked?.key === chipKey ? chipChecked.data : undefined;
@@ -123,8 +126,8 @@ export function LiveFabricationPanel({ wallet, proof, selectedBoardId }: {
     try {
       const { receipt, replaced } = await waitForRegistryReceipt(item.hash);
       const lifecycle = receipt.status === "success" && !replaced && item.chipId
-        && (item.kind === "resolve" || item.kind === "cancel" || item.kind === "shield")
-        ? await confirmedChipAction(receipt, item.engine, item.account, { kind: item.kind, chipId: BigInt(item.chipId) })
+        && (item.kind === "resolve" || item.kind === "cancel" || item.kind === "shield" || Object.hasOwn(exitMethods, item.kind))
+        ? await confirmedChipAction(receipt, item.engine, item.account, { kind: item.kind as LiveChipAction["kind"], chipId: BigInt(item.chipId) })
         : undefined;
       pendingRef.current = undefined;
       storePending();
@@ -212,6 +215,9 @@ export function LiveFabricationPanel({ wallet, proof, selectedBoardId }: {
     fabricated: t("流片已结算，芯片已激活。", "Fabrication settled and the chip is active."),
     yieldFailure: t("订单已结算，未达到流片良率。", "The order settled with a fabrication yield failure."),
     cancelled: t("超时订单已取消，合约已退回托管资产和材料。", "The timed-out order was cancelled and the contract returned the escrow and materials."),
+    annealed: t("已开始退火，72 小时后可领取。", "Annealing started. Claim after 72 hours."),
+    reforged: t("芯片已熔炼，重铸额度已入账。", "Melt confirmed. Reforge credit added."),
+    withdrawn: t("已确认熔炼提取。", "Melt withdrawal confirmed."),
     shielded: t("金属护盾充能已确认。", "Metal Shield charge confirmed."),
   };
   const materialName = { "1": t("标准单元", "Standard Cell"), "2": t("光掩模", "Photomask"), "3": t("EDA 校准", "EDA Calibration") };
@@ -239,6 +245,8 @@ export function LiveFabricationPanel({ wallet, proof, selectedBoardId }: {
         </div>
         <label className="check-card"><input type="checkbox" checked={calibrated} onChange={(event) => setCalibrated(event.target.checked)} disabled={disabled} />
           <span><strong>{t("使用 1 个 EDA 校准材料", "Use one EDA Calibration")}</strong></span></label>
+        <label className="check-card"><input type="checkbox" checked={useCredit} onChange={e => setUseCredit(e.target.checked)} disabled={disabled} />
+          <span>{t("优先使用重铸额度抵扣流片费", "Apply reforge credit to fabrication first")}</span></label>
         <label className="field">{t("PoAD 蓝图指纹（可选）", "PoAD blueprint fingerprint (optional)")}
           <input className="min-w-0 font-mono" value={blueprintInput} onChange={(event) => setBlueprintInput(event.target.value)} placeholder="0x…" maxLength={66} disabled={disabled} />
         </label>
@@ -297,12 +305,13 @@ export function LiveFabricationPanel({ wallet, proof, selectedBoardId }: {
           })}
         </ul>
         {walletActive && quote.wallet && <>
+          <p className="quiet text-sm">{t("重铸余额", "Reforge balance")} {formatUnits(quote.wallet.creditBalance, 18)} SIL · {t("抵扣", "Credit used")} {formatUnits(quote.credit, 18)} · {t("钱包支付", "Wallet pays")} {formatUnits(quote.due, 18)} SIL</p>
           {fabricationAvailable(quote) ? <div className="inline-actions">
-            {quote.wallet.fabSilAllowance < quote.totalSil && <button type="button" disabled={disabled} className="button button-secondary"
-              onClick={() => void execute({ kind: "approveFabSil" })}>{t("授权光刻引擎", "Approve Fab")} · {formatUnits(quote.totalSil, 18)} SIL</button>}
+            {quote.wallet.fabSilAllowance < quote.due && <button type="button" disabled={disabled} className="button button-secondary"
+              onClick={() => void execute({ kind: "approveFabSil" })}>{t("授权光刻引擎", "Approve Fab")} · {formatUnits(quote.due, 18)} SIL</button>}
             {quote.payBem && quote.wallet.fabBemAllowance < quote.externalFee && <button type="button" disabled={disabled} className="button button-secondary"
               onClick={() => void execute({ kind: "approveFabBem" })}>{t("授权光刻引擎", "Approve Fab")} · {formatUnits(quote.externalFee, quote.bemDecimals)} BEM</button>}
-            {quote.wallet.fabSilAllowance >= quote.totalSil && (!quote.payBem || quote.wallet.fabBemAllowance >= quote.externalFee) &&
+            {quote.wallet.fabSilAllowance >= quote.due && (!quote.payBem || quote.wallet.fabBemAllowance >= quote.externalFee) &&
               <button type="button" className="button button-primary" disabled={disabled} onClick={() => void execute({ kind: "request" })}>
                 {t("请求主网流片", "Request mainnet fabrication")}
               </button>}
@@ -331,6 +340,7 @@ export function LiveFabricationPanel({ wallet, proof, selectedBoardId }: {
           </div>
           <p className="quiet text-sm">#{chip.id.toString()} · {fabricationNodes[chip.node]}nm · {chip.gates} {t("门", "gates")} · {t("核验区块", "Verified block")} {chip.blockNumber.toLocaleString(locale === "zh" ? "zh-CN" : "en-US")}</p>
           {chip.status === 1 && <>
+            {chip.cancelAt > 0n && <QuicknetJob key={String(chip.id)} id={chip.id} expected={chip.engine} />}
             {chip.own && !chip.canResolve && !chip.canCancel && <p className="quiet text-sm">{t("流片结算尚未通过链上预演。可稍后重新核对。", "Settlement is not ready in the on-chain simulation. Check again later.")}</p>}
             {chip.cancelAt > 0n && !chip.canResolve && <p className="quiet text-sm">{t("未完成订单最早可取消时间", "Earliest cancellation time for an unfulfilled order")} {chipBlockDate(chip.cancelAt)}</p>}
           </>}
@@ -338,6 +348,8 @@ export function LiveFabricationPanel({ wallet, proof, selectedBoardId }: {
             {chip.shieldUntil > 0n ? t("护盾到期", "Shield expiry") + " " + chipBlockDate(chip.shieldUntil) : t("护盾尚未充能。", "Shield has not been charged.")}
             {chip.shieldStock !== undefined && " · " + t("金属护盾库存", "Metal Shield stock") + " " + chip.shieldStock}
           </p>}
+          {chip.own && chainReady && (chip.status === 2 || chip.status === 3) &&
+            <ChipExit key={chipKey + String(chip.blockNumber)} chip={chip} disabled={disabled} execute={execute} />}
           {chip.own && chainReady && <div className="inline-actions">
             {chip.canResolve && <button type="button" className="button button-primary" disabled={disabled}
               onClick={() => void execute({ kind: "resolve", chipId: chip.id })}>{t("结算主网流片", "Settle mainnet fabrication")}</button>}
@@ -348,6 +360,9 @@ export function LiveFabricationPanel({ wallet, proof, selectedBoardId }: {
           </div>}
         </div>}
       </div>
+
+      {chainReady && wallet && connected &&
+        <NativeRefund key={connected.account} wallet={wallet} disabled={disabled} />}
 
       {(status || visibleHash || pending) && <div className="inner-card mt-4 space-y-2" role="status" aria-live="polite">
         {chipId !== undefined
@@ -360,4 +375,86 @@ export function LiveFabricationPanel({ wallet, proof, selectedBoardId }: {
       </div>}
     </>}
   </section>;
+}
+
+function ChipExit({ chip, disabled, execute }: {
+  chip: LiveFabricationChip; disabled: boolean; execute: (action: LiveChipAction) => Promise<void>;
+}) {
+  const { t, locale } = useLocale();
+  const [review, setReview] = useState<ExitKind>();
+  const labels = {
+    anneal: t("开始 72h 退火", "Start 72h anneal"), reforge: t("转入重铸额度", "Convert to reforge credit"),
+    instant: t("即时提取 · 销毁 15%", "Withdraw now · 15% burned"), withdraw: t("领取退火资产", "Claim annealed SIL"),
+  };
+  const date = (ts: bigint) => new Date(Number(ts) * 1000).toLocaleString(locale === "zh" ? "zh-CN" : "en-US");
+  const choices = (Object.keys(labels) as ExitKind[]).filter(k => chip.exits.allowed[k]);
+  return <div className="grid gap-3 border-t border-white/10 pt-3 text-sm" data-chip-exit>
+    <strong>{t("可熔炼锁仓", "Melt backing")} · {formatUnits(chip.lockedSil, 18)} SIL</strong>
+    {chip.status === 3 && <span>{t("退火到期", "Anneal ends")} · {date(chip.withdrawAt)}</span>}
+    {!choices.length && <p className="quiet">{t("尚未满足领取条件，请在退火和审计锁结束后重新核对。", "Check again after annealing and any audit lock end.")}</p>}
+    {chip.auditLockUntil > 0n && <span className="quiet">{t("审计锁到期", "Audit lock ends")} · {date(chip.auditLockUntil)}</span>}
+    <div className="inline-actions">{choices.map(k =>
+      <button className="button button-secondary" type="button" key={k} disabled={disabled} onClick={() => setReview(k)}>{labels[k]}</button>)}</div>
+    {review && <div className="inner-card space-y-2" role="group" aria-label={labels[review]}>
+      <p>#{String(chip.id)} · {labels[review]} · {formatUnits(review === "instant" ? chip.exits.immediate : chip.lockedSil, 18)} SIL</p>
+      {review === "instant" && <p>{t("永久销毁", "Permanent burn")} {formatUnits(chip.exits.tax, 18)} SIL</p>}
+      {review === "reforge" && <p>{t("重铸额度只能抵扣协议消费，无法提回钱包。", "Reforge credit is for protocol purchases only and cannot be withdrawn.")}</p>}
+      {review === "anneal" && <p>{t("到期后需再签署一笔领取交易。", "A second claim transaction is required at maturity.")}</p>}
+      {review !== "withdraw" && <p className="amber-text">{t("确认后立即停止该芯片挖矿并释放槽位，无法撤销。", "Stops mining and frees this slot permanently.")}</p>}
+      <div className="inline-actions"><button className="button button-primary" disabled={disabled} onClick={() => void execute({kind: review, chipId: chip.id})}>{t("核对并请求钱包确认", "Review in wallet")}</button>
+        <button className="button button-secondary" disabled={disabled} onClick={() => setReview(undefined)}>{t("取消", "Cancel")}</button></div>
+    </div>}
+  </div>;
+}
+
+function NativeRefund({ wallet, disabled }: { wallet: Wallet; disabled: boolean }) {
+  const { t } = useLocale();
+  const [review, setReview] = useState<Awaited<ReturnType<typeof readRefund>>>();
+  const [recipient, setRecipient] = useState(wallet.connection?.account.toString() ?? "");
+  const [hash, setHash] = useState<Hash>();
+  const [notice, setNotice] = useState<"error" | "pending" | "success">();
+  const [busy, setBusy] = useState(false);
+  const mounted = useRef(false);
+  const lock = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  async function run(mode: "read" | "claim" | "confirm") {
+    if (lock.current || disabled || !wallet.connection) return;
+    lock.current = true;
+    setBusy(true);
+    setNotice(undefined);
+    let submitted = mode === "confirm" ? hash : undefined;
+    try {
+      if (mode === "read") { setReview(undefined); setHash(undefined); setReview(await readRefund(wallet.connection.account)); return; }
+      if (!review) return;
+      if (mode === "claim") {
+        if (!window.confirm(t("请核对 OKB 退款接收地址", "Check OKB refund recipient") + "\n" + recipient + "\n" + formatUnits(review.amount, 18) + " OKB")) return;
+        submitted = await claimRefund(review, recipient, wallet.connection, () => mounted.current ? wallet.current.current : null);
+        setHash(submitted);
+      }
+      if (!submitted) return;
+      const { receipt, replaced } = await waitForRegistryReceipt(submitted);
+      setHash(receipt.transactionHash);
+      setReview(undefined);
+      setNotice(!replaced && receipt.status === "success" && receipt.to?.toLowerCase() === review.fab.toLowerCase()
+        && receipt.from.toLowerCase() === review.account.toLowerCase() ? "success" : "error");
+    } catch { setNotice(submitted ? "pending" : "error"); }
+    finally { setBusy(false); lock.current = false; }
+  }
+  const off = disabled || busy;
+  return <details className="mt-4 border-t border-white/10 pt-4 text-sm">
+    <summary className="cursor-pointer">{t("智能账户 · OKB 退款", "Smart account · OKB refund")}</summary>
+    <div className="mt-3 grid gap-3">
+      <p className="quiet">{t("智能账户取消或流片失败后，可将合约记账的原生币退至可接收 OKB 的地址。", "After cancellation or a failed fabrication, send credited funds to an address that accepts OKB.")}</p>
+      <button disabled={off} className="button button-secondary" onClick={() => void run(notice === "pending" ? "confirm" : "read")}>
+        {notice === "pending" ? t("复核回执", "Recheck receipt") : t("查询退款", "Check refund")}</button>
+      {review && <strong>{formatUnits(review.amount, 18)} OKB</strong>}
+      {review && review.amount > 0n && notice !== "pending" && <>
+        <label className="field">{t("退款接收地址", "Recipient")}<input value={recipient} disabled={off} onChange={e=>setRecipient(e.target.value.trim())} /></label>
+        <button disabled={off || !isAddress(recipient) || /^0x0{40}$/i.test(recipient)} className="button button-primary" onClick={() => void run("claim")}>{t("核对并领取退款", "Review and claim refund")}</button>
+      </>}
+      {notice && <p role="status">{notice === "pending" ? t("等待链上确认", "Awaiting confirmation") :
+        notice === "success" ? t("退款已在链上确认", "Refund confirmed on-chain") : t("未确认退款，请核对账户、状态和回执。", "Refund unconfirmed. Check account, status and receipt.")}</p>}
+      {hash && <a href={explorer + "/tx/" + hash} className="break-all" target="_blank" rel="noopener noreferrer">{hash}</a>}
+    </div>
+  </details>;
 }
