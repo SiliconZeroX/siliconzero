@@ -16,7 +16,7 @@ import {EDABountyMarket} from "../src/EDABountyMarket.sol";
 import {POLBuybackVault, IPolExecutor} from "../src/POLBuybackVault.sol";
 import {UniswapV2PolExecutor} from "../src/UniswapV2PolExecutor.sol";
 import {TapeSwarmBemEligibility} from "../src/TapeSwarmBemEligibility.sol";
-import {OrandFabricationEntropy} from "../src/OrandFabricationEntropy.sol";
+import {DrandQuicknetEntropy} from "../src/DrandQuicknetEntropy.sol";
 import {TapMul4x6Verifier} from "../src/TapMul4x6Verifier.sol";
 import {TapAesSboxVerifier} from "../src/TapAesSboxVerifier.sol";
 import {TrackParetoVerifier} from "../src/TrackParetoVerifier.sol";
@@ -40,7 +40,11 @@ contract DeployXLayer is Script {
     address private constant MAINNET_SCORE = address(bytes20(hex"42af8fa79c199ac2f641d60fba0d020b7bcdc214"));
     address internal constant MAINNET_BEM = address(bytes20(hex"60e62efa9405d6873c5deabd4e6cc91c25363952"));
     address internal constant MAINNET_TAPE_SWARM_STAKING = 0x255d987a9FDE29dE6Cd8517ea5877AB0Eb253776;
-    address internal constant MAINNET_ORAND = 0x6254c96c3d96653FCD4A7133Ff138F97656522B7;
+    address internal constant MAINNET_MUL_VERIFIER = 0xC176Dc2cf303AEb7F44e1dD694d48E6aF35355Df;
+    address internal constant MAINNET_AES_VERIFIER = 0xEbd5c1464a4ab6F48c44925112450C01a3fc4249;
+    address internal constant MAINNET_TRACK_ROUTER = 0x9AF92cc6253DE6FF6FdCd2a8b1050f5dC3E6c8f2;
+    address internal constant MAINNET_BEM_ELIGIBILITY = 0x522f5CcF6c8D16e840AD064b221972DA56762053;
+    address internal constant MAINNET_QUICKNET = 0x192BD07159f7EaDf83B49dAae23285d50b67a6e0;
     bytes32 private constant MAINNET_SCORE_CODEHASH =
         0x858fc6058e5d890e1bc4ac0fc77d79a78d6f82f16440cdbc26044fc997b24b97;
 
@@ -86,60 +90,37 @@ contract DeployXLayer is Script {
             require(vm.envOr("ALLOW_MAINNET_DEPLOY", false), "Mainnet disabled");
             if (vm.isContext(VmSafe.ForgeContext.ScriptBroadcast) || vm.isContext(VmSafe.ForgeContext.ScriptResume)) {
                 require(vm.envOr("ALLOW_CORE_V12_BROADCAST", false), "Core release approval required");
+                require(vm.envOr("ALLOW_QUICKNET_BIND", false), "Review both irreversible Quicknet links");
             }
         }
         address deployer = vm.envAddress("DEPLOYER_ADDRESS");
         require(deployer != address(0), "Missing deployer");
-        Adapters memory adapters;
-        adapters.tct1 = mainnet ? XLAYER_TEST1_COLLECTION : vm.envAddress("TCT1_ADDRESS");
-        require(adapters.tct1.code.length != 0, "Missing ERC721");
-        address registryAddress = vm.envOr("EXISTING_REGISTRY_ADDRESS", address(0));
-        if (mainnet) {
-            require(registryAddress == address(0) || registryAddress == MAINNET_REGISTRY, "Wrong mainnet Registry");
-            adapters.existingRegistry = _mainnetRegistry(deployer);
-        } else if (registryAddress == address(0)) {
-            adapters.score = INetlistScore(_required("NETLIST_SCORE_ADDRESS"));
-        } else {
-            adapters.existingRegistry = _unwiredRegistry(registryAddress, adapters.tct1, deployer);
-        }
-        address bem = mainnet ? vm.envOr("BEM_ADDRESS", MAINNET_BEM) : _required("BEM_ADDRESS");
-        if (mainnet) require(bem == MAINNET_BEM && bem.code.length != 0, "Wrong X Layer BEM");
-        adapters.bem = IERC20(bem);
-        bool deployAdapters = vm.envOr("DEPLOY_XLAYER_ADAPTERS", false);
-        if (mainnet && vm.isContext(VmSafe.ForgeContext.ScriptGroup)) {
-            require(deployAdapters, "Use verified v1.2 adapters");
-        }
-        if (deployAdapters) {
-            require(mainnet, "Built-in adapters require X Layer 196");
-        } else {
-            adapters.staking = IBemStaking(_required("BEM_STAKING_ADDRESS"));
-            adapters.entropy = IEntropy(_required("ENTROPY_ADDRESS"));
-            adapters.pareto = IParetoVerifier(_required("PARETO_VERIFIER_ADDRESS"));
-            adapters.pol = IPolExecutor(_required("POL_EXECUTOR_ADDRESS"));
-            adapters.bindUniswapV2Pol = vm.envOr("BIND_UNISWAP_V2_POL_EXECUTOR", false);
-            adapters.bindEntropy = vm.envOr("BIND_ENTROPY", vm.envOr("BIND_ORAND_ENTROPY", false));
-            if (vm.envOr("DEPLOY_EDA_BOUNTY", false)) {
-                adapters.bountyVerifier = TrackParetoVerifier(address(adapters.pareto));
-            }
-        }
-        address swarm = vm.envOr("TAPE_SWARM_ADDRESS", address(0));
-        require(swarm == address(0) || swarm.code.length != 0, "Missing TapeSwarm adapter");
-        adapters.swarm = ITapeSwarmAdapter(swarm);
-
-        Parameters memory parameters = _readParameters();
-        TapMul4x6Verifier multiplier;
-        TapAesSboxVerifier aes;
-        vm.startBroadcast(deployer);
-        if (deployAdapters) (adapters, multiplier, aes) = _deployXLayerAdapters(adapters, deployer);
+        Adapters memory adapters = mainnet ? _mainnetAdapters(deployer) : _testnetAdapters(deployer);
+        Parameters memory parameters = mainnet ? _mainnetParameters() : _readTestnetParameters();
         _checkStakingAdapter(adapters.staking, deployer);
+
+        vm.startBroadcast(deployer);
+        if (mainnet) adapters.pol = _deployMainnetPolExecutor(adapters.bem, deployer);
         deployment = _deploy(deployer, adapters, parameters);
+        if (!mainnet) _bindTestnetRegistry(deployment);
         vm.stopBroadcast();
+
+        if (mainnet && (vm.isContext(VmSafe.ForgeContext.ScriptBroadcast) || vm.isContext(VmSafe.ForgeContext.ScriptResume))) {
+            require(
+                vm.envAddress("REVIEWED_FAB_ADDRESS") == address(deployment.fab)
+                    && vm.envAddress("REVIEWED_IRIS_ADDRESS") == address(deployment.iris),
+                "Quicknet targets changed since rehearsal"
+            );
+        }
         _printFrontendEnv(deployment);
-        if (address(multiplier) != address(0)) {
-            _printAddress("NEXT_PUBLIC_MUL_VERIFIER_ADDRESS", address(multiplier));
-            console2.log(string.concat("NEXT_PUBLIC_MUL_VERIFIER_CODE_HASH=", vm.toString(address(multiplier).codehash)));
-            _printAddress("AES_SBOX_VERIFIER_ADDRESS", address(aes));
-            console2.log(string.concat("AES_SBOX_VERIFIER_CODE_HASH=", vm.toString(address(aes).codehash)));
+        if (mainnet) {
+            _checkMainnetTracks(deployment);
+            console2.log("Verified EDA and PoAD/IP tracks: PoD-Mul4x6, PoD-AES-SBox");
+            _printAddress("NEXT_PUBLIC_MUL_VERIFIER_ADDRESS", MAINNET_MUL_VERIFIER);
+            console2.log(string.concat("NEXT_PUBLIC_MUL_VERIFIER_CODE_HASH=", vm.toString(MAINNET_MUL_VERIFIER.codehash)));
+            _printAddress("NEXT_PUBLIC_AES_SBOX_VERIFIER_ADDRESS", MAINNET_AES_VERIFIER);
+            console2.log(string.concat("NEXT_PUBLIC_AES_SBOX_VERIFIER_CODE_HASH=", vm.toString(MAINNET_AES_VERIFIER.codehash)));
+            console2.log("Step 1 complete. Registry setters and Genesis activation are separate steps.");
         }
         if (address(deployment.bounty) != address(0)) _printAddress("EDA_BOUNTY_ADDRESS", address(deployment.bounty));
         _printAddress("BEM_STAKING_ADDRESS", address(adapters.staking));
@@ -150,10 +131,44 @@ contract DeployXLayer is Script {
             console2.log("Entropy stream active:", IBindableXLayerEntropy(address(adapters.entropy)).streamActive());
         }
         console2.log("Genesis locked:", deployment.genesis.genesisLocked());
+        console2.log("Genesis released epochs:", deployment.genesis.releasedEpochs());
         console2.log("Genesis remains unscheduled. Confirm mined receipts before using candidate addresses.");
     }
 
-    function _readParameters() private view returns (Parameters memory parameters) {
+    function _testnetAdapters(address deployer) private view returns (Adapters memory adapters) {
+        adapters.tct1 = vm.envAddress("TCT1_ADDRESS");
+        require(adapters.tct1.code.length != 0, "Missing ERC721");
+        address registryAddress = vm.envOr("EXISTING_REGISTRY_ADDRESS", address(0));
+        if (registryAddress == address(0)) {
+            adapters.score = INetlistScore(_required("NETLIST_SCORE_ADDRESS"));
+        } else {
+            adapters.existingRegistry = _unwiredRegistry(registryAddress, adapters.tct1, deployer);
+        }
+        adapters.bem = IERC20(_required("BEM_ADDRESS"));
+        adapters.staking = IBemStaking(_required("BEM_STAKING_ADDRESS"));
+        adapters.entropy = IEntropy(_required("ENTROPY_ADDRESS"));
+        adapters.pareto = IParetoVerifier(_required("PARETO_VERIFIER_ADDRESS"));
+        adapters.pol = IPolExecutor(_required("POL_EXECUTOR_ADDRESS"));
+        adapters.bindUniswapV2Pol = vm.envOr("BIND_UNISWAP_V2_POL_EXECUTOR", false);
+        adapters.bindEntropy = vm.envOr("BIND_ENTROPY", vm.envOr("BIND_ORAND_ENTROPY", false));
+        if (vm.envOr("DEPLOY_EDA_BOUNTY", false)) {
+            adapters.bountyVerifier = TrackParetoVerifier(address(adapters.pareto));
+        }
+        address swarm = vm.envOr("TAPE_SWARM_ADDRESS", address(0));
+        require(swarm == address(0) || swarm.code.length != 0, "Missing TapeSwarm adapter");
+        adapters.swarm = ITapeSwarmAdapter(swarm);
+    }
+
+    function _mainnetParameters() internal pure returns (Parameters memory) {
+        return Parameters({
+            starterOkb: 0.02 ether,
+            starterBem: 23_300_000,
+            licenseOkb: [uint256(0.04 ether), uint256(0.08 ether)],
+            licenseBem: [uint256(46_600_000), uint256(93_200_000)]
+        });
+    }
+
+    function _readTestnetParameters() private view returns (Parameters memory parameters) {
         parameters.starterOkb = vm.envUint("STARTER_OKB_WEI");
         parameters.starterBem = vm.envUint("STARTER_BEM_UNITS");
         parameters.licenseOkb = [vm.envUint("LICENSE_7NM_OKB_WEI"), vm.envUint("LICENSE_2NM_OKB_WEI")];
@@ -166,47 +181,90 @@ contract DeployXLayer is Script {
         );
     }
 
-    function _deployXLayerAdapters(Adapters memory a, address admin)
-        internal
-        returns (Adapters memory, TapMul4x6Verifier, TapAesSboxVerifier)
-    {
-        a.staking = new TapeSwarmBemEligibility(MAINNET_TAPE_SWARM_STAKING, a.bem);
-        a.entropy = new OrandFabricationEntropy(MAINNET_ORAND);
-        TapMul4x6Verifier multiplier = new TapMul4x6Verifier();
-        TapAesSboxVerifier aes = new TapAesSboxVerifier();
-        TrackParetoVerifier router = new TrackParetoVerifier(admin);
-        router.configureTrack(multiplier.TRACK(), multiplier);
-        router.configureTrack(aes.TRACK(), aes);
+    function _mainnetAdapters(address deployer) internal view returns (Adapters memory a) {
+        address registry = vm.envOr("EXISTING_REGISTRY_ADDRESS", address(0));
+        require(registry == address(0) || registry == MAINNET_REGISTRY, "Wrong mainnet Registry");
+        a.existingRegistry = _mainnetRegistry(deployer);
+        a.tct1 = XLAYER_TEST1_COLLECTION;
+        require(a.tct1.code.length != 0, "Missing ERC721");
+        address bem = vm.envOr("BEM_ADDRESS", MAINNET_BEM);
+        require(bem == MAINNET_BEM && bem.code.length != 0, "Wrong X Layer BEM");
+        a.bem = IERC20(bem);
+        // The phase-1 build profile must reproduce all three complete runtimes, including metadata.
+        require(
+            MAINNET_TRACK_ROUTER.codehash == keccak256(type(TrackParetoVerifier).runtimeCode)
+                && MAINNET_MUL_VERIFIER.codehash == keccak256(type(TapMul4x6Verifier).runtimeCode)
+                && MAINNET_AES_VERIFIER.codehash == keccak256(type(TapAesSboxVerifier).runtimeCode),
+            "Unexpected stage 1 verifier code"
+        );
+        TrackParetoVerifier router = TrackParetoVerifier(MAINNET_TRACK_ROUTER);
+        require(
+            router.owner() == deployer
+                && address(router.verifiers(TapMul4x6Verifier(MAINNET_MUL_VERIFIER).TRACK())) == MAINNET_MUL_VERIFIER
+                && address(router.verifiers(TapAesSboxVerifier(MAINNET_AES_VERIFIER).TRACK())) == MAINNET_AES_VERIFIER,
+            "Unexpected stage 1 verifier wiring"
+        );
+        TapeSwarmBemEligibility eligibility = TapeSwarmBemEligibility(MAINNET_BEM_ELIGIBILITY);
+        require(
+            MAINNET_BEM_ELIGIBILITY.code.length != 0 && MAINNET_TAPE_SWARM_STAKING.code.length != 0
+                && eligibility.custody() == MAINNET_TAPE_SWARM_STAKING && address(eligibility.bem()) == bem
+                && eligibility.custodyCodeHash() == MAINNET_TAPE_SWARM_STAKING.codehash,
+            "Unexpected stage 1 eligibility wiring"
+        );
+        DrandQuicknetEntropy entropy = DrandQuicknetEntropy(MAINNET_QUICKNET);
+        require(
+            MAINNET_QUICKNET.code.length != 0 && entropy.deployer() == deployer && entropy.fab() == address(0)
+                && entropy.arena() == address(0) && !entropy.streamActive(),
+            "Unexpected stage 1 Quicknet wiring"
+        );
+        a.staking = eligibility;
+        a.entropy = entropy;
         a.pareto = router;
         a.bountyVerifier = router;
-        a.pol = new UniswapV2PolExecutor(
+        a.bindUniswapV2Pol = true;
+        a.bindEntropy = true;
+    }
+
+    function _deployMainnetPolExecutor(IERC20 bem, address admin) internal returns (UniswapV2PolExecutor) {
+        return new UniswapV2PolExecutor(
             0x182a927119D56008d921126764bF884221b10f59,
             0xDf38F24fE153761634Be942F9d859f3DBA857E95,
             0xe538905cf8410324e03A5A23C1c177a474D59b2b,
-            a.bem,
+            bem,
             admin
         );
-        a.bindUniswapV2Pol = true;
-        a.bindEntropy = true;
-        return (a, multiplier, aes);
+    }
+
+    function _checkMainnetTracks(Deployment memory d) internal view {
+        bytes32 mul = d.pareto.MUL_TRACK();
+        bytes32 aes = d.pareto.AES_TRACK();
+        (uint32 mulGates,,) = d.pareto.referenceBox(mul);
+        (uint32 aesGates,,) = d.pareto.referenceBox(aes);
+        require(
+            address(d.pareto.verifier()) == MAINNET_TRACK_ROUTER && address(d.bounty.polVault()) == address(d.vault)
+                && address(d.bounty.trackVerifier()) == MAINNET_TRACK_ROUTER && d.bounty.trackSupported(mul)
+                && d.bounty.trackSupported(aes) && mulGates != 0 && aesGates != 0,
+            "EDA or PoAD tracks incomplete"
+        );
     }
 
     function _printFrontendEnv(Deployment memory d) internal view {
-        console2.log("# Candidate frontend/.env.production values");
+        console2.log("# Pre-launch public settings. CANDIDATE_ fields are for receipt review only.");
         _printAddress("NEXT_PUBLIC_TCT1_ADDRESS", address(d.boards.collection()));
         _printAddress("NEXT_PUBLIC_REGISTRY_ADDRESS", address(d.boards));
         console2.log(string.concat("NEXT_PUBLIC_REGISTRY_DEPLOYMENT_BLOCK=", vm.toString(d.boards.deploymentBlock())));
-        _printAddress("NEXT_PUBLIC_GENESIS_VAULT_ADDRESS", address(d.genesis));
-        _printAddress("NEXT_PUBLIC_MATERIALS_ADDRESS", address(d.materials));
-        _printAddress("NEXT_PUBLIC_MINING_POOL_ADDRESS", address(d.mining));
-        _printAddress("NEXT_PUBLIC_TCT1_DIVIDEND_POOL_ADDRESS", address(d.dividends));
-        _printAddress("NEXT_PUBLIC_FAB_ENGINE_ADDRESS", address(d.fab));
-        _printAddress("NEXT_PUBLIC_IRIS_ARENA_ADDRESS", address(d.iris));
-        _printAddress("NEXT_PUBLIC_PARETO_ADDRESS", address(d.pareto));
-        _printAddress("NEXT_PUBLIC_POL_VAULT_ADDRESS", address(d.vault));
-        _printAddress("NEXT_PUBLIC_SIL_ADDRESS", address(d.genesis.sil()));
-        _printAddress("NEXT_PUBLIC_BEM_ADDRESS", address(d.vault.bem()));
         console2.log(string.concat("NEXT_PUBLIC_GENESIS_TIMESTAMP=", vm.toString(d.genesis.genesisStartTime())));
+        string memory prefix = block.chainid == 196 ? "CANDIDATE_" : "NEXT_PUBLIC_";
+        _printAddress(string.concat(prefix, "GENESIS_VAULT_ADDRESS"), address(d.genesis));
+        _printAddress(string.concat(prefix, "MATERIALS_ADDRESS"), address(d.materials));
+        _printAddress(string.concat(prefix, "MINING_POOL_ADDRESS"), address(d.mining));
+        _printAddress(string.concat(prefix, "TCT1_DIVIDEND_POOL_ADDRESS"), address(d.dividends));
+        _printAddress(string.concat(prefix, "FAB_ENGINE_ADDRESS"), address(d.fab));
+        _printAddress(string.concat(prefix, "IRIS_ARENA_ADDRESS"), address(d.iris));
+        _printAddress(string.concat(prefix, "PARETO_ADDRESS"), address(d.pareto));
+        _printAddress(string.concat(prefix, "POL_VAULT_ADDRESS"), address(d.vault));
+        _printAddress(string.concat(prefix, "SIL_ADDRESS"), address(d.genesis.sil()));
+        _printAddress(string.concat(prefix, "BEM_ADDRESS"), address(d.vault.bem()));
     }
 
     function _printAddress(string memory key, address value) internal pure {
@@ -296,9 +354,11 @@ contract DeployXLayer is Script {
 
         _checkNewDeployment(admin, d);
         _checkSettlementBindings(d);
+    }
 
-        // The existing Registry's immutable administrator authorizes both one-time links.
-        // Record these calls after every new contract has been deployed and wired.
+    /// @dev The testnet workflows use an isolated Registry and still wire it in a single run.
+    function _bindTestnetRegistry(Deployment memory d) internal {
+        require(block.chainid == 1952, "Registry wiring is testnet only");
         d.boards.setArena(address(d.iris));
         d.boards.setRewardPools(d.mining, d.dividends, d.vault);
         require(
@@ -328,7 +388,7 @@ contract DeployXLayer is Script {
         );
     }
 
-    /// @dev The verified Registry's link setters are one-use. Validate every reciprocal contract before either call.
+    /// @dev Validate the reciprocal addresses while the Registry is still unbound.
     function _checkSettlementBindings(Deployment memory d) private view {
         address registry = address(d.boards);
         address token = address(d.genesis.sil());
