@@ -2,18 +2,35 @@
 pragma solidity 0.8.24;
 
 import {Test} from "forge-std/Test.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {ActivateGenesis} from "../script/ActivateGenesis.s.sol";
 import {DeployXLayer} from "../script/DeployXLayer.s.sol";
+import {DrandQuicknetEntropy} from "../src/DrandQuicknetEntropy.sol";
 import {GenesisEmissionVault} from "../src/GenesisEmissionVault.sol";
 import {PreLaunchNetlistScore, XLAYER_TEST1_COLLECTION} from "../src/PreLaunchNetlistScore.sol";
 import {SILToken} from "../src/SILToken.sol";
+import {TapAesSboxVerifier} from "../src/TapAesSboxVerifier.sol";
+import {TapMul4x6Verifier} from "../src/TapMul4x6Verifier.sol";
+import {ITapeSwarmBemCustody, TapeSwarmBemEligibility} from "../src/TapeSwarmBemEligibility.sol";
 import {TCT1MotherboardRegistry} from "../src/TCT1MotherboardRegistry.sol";
+import {TrackParetoVerifier} from "../src/TrackParetoVerifier.sol";
+import {IPolV2Router, UniswapV2PolExecutor} from "../src/UniswapV2PolExecutor.sol";
 import {FixtureDex, FixtureERC20, FixtureTest1, FixtureVerification} from "./ProtocolFixture.sol";
 
 contract GenesisDeploymentScriptsTest is Test {
     address private constant MAINNET_REGISTRY = address(bytes20(hex"21f89cf1622a10e4795d689e81109b558118c09b"));
     address private constant MAINNET_SCORE = address(bytes20(hex"42af8fa79c199ac2f641d60fba0d020b7bcdc214"));
     address private constant MAINNET_BEM = address(bytes20(hex"60e62efa9405d6873c5deabd4e6cc91c25363952"));
+    address private constant MAINNET_MUL_VERIFIER = 0xC176Dc2cf303AEb7F44e1dD694d48E6aF35355Df;
+    address private constant MAINNET_AES_VERIFIER = 0xEbd5c1464a4ab6F48c44925112450C01a3fc4249;
+    address private constant MAINNET_TRACK_ROUTER = 0x9AF92cc6253DE6FF6FdCd2a8b1050f5dC3E6c8f2;
+    address private constant MAINNET_ELIGIBILITY = 0x522f5CcF6c8D16e840AD064b221972DA56762053;
+    address private constant MAINNET_QUICKNET = 0x192BD07159f7EaDf83B49dAae23285d50b67a6e0;
+    address private constant MAINNET_CUSTODY = 0x255d987a9FDE29dE6Cd8517ea5877AB0Eb253776;
+    address private constant MAINNET_V2_ROUTER = 0x182a927119D56008d921126764bF884221b10f59;
+    address private constant MAINNET_V2_FACTORY = 0xDf38F24fE153761634Be942F9d859f3DBA857E95;
+    address private constant MAINNET_WOKB = 0xe538905cf8410324e03A5A23C1c177a474D59b2b;
     uint256 private constant MAINNET_REGISTRY_BLOCK = 77_843_145;
     address private constant deployer = address(bytes20(hex"b83e1b50d38e1eb310e32e382a735371ff48b8aa"));
     address private otherSigner = makeAddr("Unprivileged activation signer");
@@ -54,6 +71,10 @@ contract GenesisDeploymentScriptsTest is Test {
         vm.expectRevert(GenesisEmissionVault.GenesisMilestoneNotMet.selector);
         activation.announce();
         vm.mockCall(MAINNET_REGISTRY, countCall, abi.encode(uint256(1000)));
+        vm.expectRevert(ActivateGenesis.InvalidWiring.selector);
+        activation.announce();
+        _simulateReviewedBindings(deployed);
+        _installSnapshot(1000);
         vm.expectRevert(GenesisEmissionVault.GenesisNoticeNotMet.selector);
         activation.run();
         assertEq(activation.announce(), launch);
@@ -67,6 +88,10 @@ contract GenesisDeploymentScriptsTest is Test {
         vm.expectRevert(GenesisEmissionVault.GenesisMilestoneNotMet.selector);
         activation.run();
         vm.mockCall(MAINNET_REGISTRY, countCall, abi.encode(uint256(1000)));
+        vm.mockCall(MAINNET_QUICKNET, abi.encodeWithSignature("arena()"), abi.encode(address(0)));
+        vm.expectRevert(ActivateGenesis.InvalidWiring.selector);
+        activation.run();
+        vm.mockCall(MAINNET_QUICKNET, abi.encodeWithSignature("arena()"), abi.encode(address(deployed.iris)));
         vm.expectEmit(true, false, false, true, address(genesis));
         emit GenesisEmissionVault.GenesisScheduled(launch);
         assertEq(activation.run(), launch);
@@ -84,7 +109,45 @@ contract GenesisDeploymentScriptsTest is Test {
         assertEq(genesis.releasedEpochs(), 0);
     }
 
-    function testFullDeploymentReusesStandaloneRegistryAndKeepsPreactivatedBoards() public {
+    function _simulateReviewedBindings(DeployXLayer.Deployment memory d) private {
+        vm.startPrank(deployer);
+        d.boards.setArena(address(d.iris));
+        d.boards.setRewardPools(d.mining, d.dividends, d.vault);
+        vm.stopPrank();
+    }
+
+    function _installSnapshot(uint256 size) private {
+        bytes memory bitmap = new bytes(1250);
+        for (uint256 i; i < size; ++i) bitmap[i / 8] |= bytes1(uint8(1 << (i % 8)));
+        vm.setEnv("GENESIS_ACTIVE_BITMAP", vm.toString(bitmap));
+        vm.mockCall(MAINNET_REGISTRY, TCT1MotherboardRegistry.activeHolder.selector, abi.encode(otherSigner));
+    }
+
+    function testGenesisReviewRejectsPartialAndStaleSnapshotsAndWrongReverseLink() public {
+        vm.chainId(196);
+        _installMainnetRegistry();
+        DeployXLayer.Deployment memory d = _configureDeployment().run();
+        ActivateGenesis activation = new ActivateGenesis();
+        _setAddress("GENESIS_VAULT_ADDRESS", address(d.genesis));
+        _setUint("GENESIS_TIMESTAMP", vm.getBlockTimestamp() + 3 days);
+        _simulateReviewedBindings(d);
+        activation.checkBindings();
+        vm.mockCall(MAINNET_REGISTRY, abi.encodeWithSignature("registeredCount()"), abi.encode(uint256(1000)));
+        _installSnapshot(999);
+        vm.expectRevert(ActivateGenesis.InvalidRegistrationSnapshot.selector);
+        activation.announce();
+        _installSnapshot(1000);
+        vm.mockCall(MAINNET_REGISTRY, abi.encodeWithSignature("activeHolder(uint256)", 421), abi.encode(address(0)));
+        vm.expectRevert(abi.encodeWithSelector(ActivateGenesis.StaleBoard.selector, 421));
+        activation.announce();
+        vm.mockCall(address(d.dividends), abi.encodeWithSignature("registry()"), abi.encode(otherSigner));
+        vm.expectRevert(ActivateGenesis.InvalidWiring.selector);
+        activation.announce();
+        assertEq(d.genesis.announcedGenesisTime(), 0);
+        assertFalse(d.genesis.genesisLocked());
+    }
+
+    function testMainnetDeploymentReusesStageOneAndKeepsRegistryUnbound() public {
         vm.chainId(196);
         (FixtureTest1 collection, TCT1MotherboardRegistry registry) = _installMainnetRegistry();
         collection.mint(otherSigner, 421);
@@ -97,13 +160,14 @@ contract GenesisDeploymentScriptsTest is Test {
 
         DeployXLayer script = _configureDeployment();
         _setAddress("EXISTING_REGISTRY_ADDRESS", MAINNET_REGISTRY);
+        _setUint("STARTER_OKB_WEI", 0.01 ether);
         DeployXLayer.Deployment memory deployed = script.run();
 
         assertEq(address(deployed.boards), address(registry));
-        assertEq(registry.arena(), address(deployed.iris));
-        assertEq(address(registry.miningPool()), address(deployed.mining));
-        assertEq(address(registry.dividendPool()), address(deployed.dividends));
-        assertEq(address(registry.externalDividendPool()), address(deployed.vault));
+        assertEq(registry.arena(), address(0));
+        assertEq(address(registry.miningPool()), address(0));
+        assertEq(address(registry.dividendPool()), address(0));
+        assertEq(address(registry.externalDividendPool()), address(0));
         assertEq(registry.registeredCount(), 1);
         assertEq(registry.totalRegisteredWeight(), originalWeight);
         assertEq(registry.registrationVersion(421), originalVersion);
@@ -112,7 +176,28 @@ contract GenesisDeploymentScriptsTest is Test {
         assertEq(feeBps, 1200);
         assertTrue(open);
         assertEq(deployed.genesis.genesisStartTime(), 0);
-        _expectScriptRevert(script, "Registry already wired");
+        assertEq(address(deployed.pareto.verifier()), MAINNET_TRACK_ROUTER);
+        assertEq(address(deployed.bounty.trackVerifier()), MAINNET_TRACK_ROUTER);
+        assertTrue(deployed.bounty.trackSupported(keccak256("PoD-Mul4x6")));
+        assertTrue(deployed.bounty.trackSupported(keccak256("PoD-AES-SBox")));
+        assertEq(address(deployed.materials.staking()), MAINNET_ELIGIBILITY);
+        assertEq(address(deployed.fab.entropy()), MAINNET_QUICKNET);
+        DrandQuicknetEntropy entropy = DrandQuicknetEntropy(MAINNET_QUICKNET);
+        assertEq(entropy.fab(), address(deployed.fab));
+        assertEq(entropy.arena(), address(deployed.iris));
+        assertTrue(entropy.streamActive());
+        assertEq(deployed.materials.starterOkb(), 0.02 ether);
+        assertEq(deployed.materials.starterBem(), 23_300_000);
+        assertEq(deployed.fab.nativeLicense(0), 0.04 ether);
+        assertEq(deployed.fab.nativeLicense(1), 0.08 ether);
+        assertEq(deployed.fab.bemLicense(0), 46_600_000);
+        assertEq(deployed.fab.bemLicense(1), 93_200_000);
+        UniswapV2PolExecutor executor = UniswapV2PolExecutor(address(deployed.vault.executor()));
+        assertEq(address(executor.router()), MAINNET_V2_ROUTER);
+        assertEq(address(executor.factory()), MAINNET_V2_FACTORY);
+        assertEq(address(executor.wrappedNative()), MAINNET_WOKB);
+        assertEq(address(executor.vault()), address(deployed.vault));
+        _expectScriptRevert(script, "Unexpected stage 1 Quicknet wiring");
     }
 
     function testMainnetRejectsDisabledRunUnexpectedRegistryAndWrongAdministrator() public {
@@ -161,8 +246,42 @@ contract GenesisDeploymentScriptsTest is Test {
         _expectScriptRevert(script, "Wrong X Layer BEM");
         _setAddress("BEM_ADDRESS", MAINNET_BEM);
 
-        _setAddress("BEM_STAKING_ADDRESS", MAINNET_BEM);
+        vm.mockCall(
+            MAINNET_ELIGIBILITY, abi.encodeCall(TapeSwarmBemEligibility.isStaking, (deployer)), abi.encode(uint256(2))
+        );
         _expectScriptRevert(script, "Invalid BEM staking adapter");
+    }
+
+    function testMainnetRejectsStageOneVerifierCodeAndTrackDrift() public {
+        vm.chainId(196);
+        _installMainnetRegistry();
+        DeployXLayer script = _configureDeployment();
+
+        bytes memory runtime = MAINNET_MUL_VERIFIER.code;
+        vm.etch(MAINNET_MUL_VERIFIER, hex"00");
+        _expectScriptRevert(script, "Unexpected stage 1 verifier code");
+        vm.etch(MAINNET_MUL_VERIFIER, runtime);
+
+        vm.mockCall(
+            MAINNET_TRACK_ROUTER,
+            abi.encodeWithSignature("verifiers(bytes32)", keccak256("PoD-Mul4x6")),
+            abi.encode(MAINNET_AES_VERIFIER)
+        );
+        _expectScriptRevert(script, "Unexpected stage 1 verifier wiring");
+    }
+
+    function testMainnetRejectsStageOneEligibilityAndQuicknetDrift() public {
+        vm.chainId(196);
+        _installMainnetRegistry();
+        DeployXLayer script = _configureDeployment();
+
+        bytes memory custodyRuntime = MAINNET_CUSTODY.code;
+        vm.etch(MAINNET_CUSTODY, hex"6000");
+        _expectScriptRevert(script, "Unexpected stage 1 eligibility wiring");
+        vm.etch(MAINNET_CUSTODY, custodyRuntime);
+
+        vm.mockCall(MAINNET_QUICKNET, abi.encodeWithSignature("fab()"), abi.encode(MAINNET_SCORE));
+        _expectScriptRevert(script, "Unexpected stage 1 Quicknet wiring");
     }
 
     function testTestnetAllowsFreshUnscheduledDeployment() public {
@@ -176,6 +295,10 @@ contract GenesisDeploymentScriptsTest is Test {
         assertEq(deployed.boards.administrator(), deployer);
         assertEq(deployed.genesis.genesisStartTime(), 0);
         assertFalse(deployed.genesis.genesisLocked());
+        assertEq(deployed.boards.arena(), address(deployed.iris));
+        assertEq(address(deployed.boards.miningPool()), address(deployed.mining));
+        assertEq(address(deployed.boards.dividendPool()), address(deployed.dividends));
+        assertEq(address(deployed.boards.externalDividendPool()), address(deployed.vault));
     }
 
     function _configureDeployment() private returns (DeployXLayer script) {
@@ -185,16 +308,24 @@ contract GenesisDeploymentScriptsTest is Test {
         script = DeployXLayer(localScript);
 
         // The script tests run only in memory. No RPC or signing identity is supplied.
-        FixtureVerification checks = new FixtureVerification();
-        FixtureERC20 bem = new FixtureERC20("Fixture BEM", "F-BEM");
-        FixtureDex dex = new FixtureDex(SILToken(address(0)));
         vm.deal(deployer, 100 ether);
         vm.setEnv("ALLOW_MAINNET_DEPLOY", "true");
         _setAddress("DEPLOYER_ADDRESS", deployer);
         _setAddress("EXISTING_REGISTRY_ADDRESS", address(0));
+        if (block.chainid == 196) _installMainnetAdapters();
+        else _configureTestnet();
+    }
+
+    function _configureTestnet() private {
+        FixtureVerification checks = new FixtureVerification();
+        FixtureERC20 bem = new FixtureERC20("Fixture BEM", "F-BEM");
+        FixtureDex dex = new FixtureDex(SILToken(address(0)));
+        vm.setEnv("DEPLOY_XLAYER_ADAPTERS", "false");
+        vm.setEnv("DEPLOY_EDA_BOUNTY", "false");
+        vm.setEnv("BIND_UNISWAP_V2_POL_EXECUTOR", "false");
+        vm.setEnv("BIND_ENTROPY", "false");
         _setAddress("NETLIST_SCORE_ADDRESS", address(checks));
-        if (block.chainid == 196) vm.etch(MAINNET_BEM, address(bem).code);
-        _setAddress("BEM_ADDRESS", block.chainid == 196 ? MAINNET_BEM : address(bem));
+        _setAddress("BEM_ADDRESS", address(bem));
         _setAddress("BEM_STAKING_ADDRESS", address(checks));
         _setAddress("ENTROPY_ADDRESS", address(checks));
         _setAddress("PARETO_VERIFIER_ADDRESS", address(checks));
@@ -206,6 +337,43 @@ contract GenesisDeploymentScriptsTest is Test {
         _setUint("LICENSE_2NM_OKB_WEI", 0.05 ether);
         _setUint("LICENSE_7NM_BEM_UNITS", 2 ether);
         _setUint("LICENSE_2NM_BEM_UNITS", 5 ether);
+    }
+
+    function _installMainnetAdapters() private {
+        TapMul4x6Verifier mul = new TapMul4x6Verifier();
+        TapAesSboxVerifier aes = new TapAesSboxVerifier();
+        TrackParetoVerifier router = new TrackParetoVerifier(deployer);
+        vm.etch(MAINNET_MUL_VERIFIER, address(mul).code);
+        vm.etch(MAINNET_AES_VERIFIER, address(aes).code);
+        vm.etch(MAINNET_TRACK_ROUTER, address(router).code);
+        bytes32 ownerSlot = bytes32(0);
+        vm.store(MAINNET_TRACK_ROUTER, ownerSlot, vm.load(address(router), ownerSlot));
+        vm.startPrank(deployer);
+        TrackParetoVerifier(MAINNET_TRACK_ROUTER).configureTrack(mul.TRACK(), TapMul4x6Verifier(MAINNET_MUL_VERIFIER));
+        TrackParetoVerifier(MAINNET_TRACK_ROUTER).configureTrack(aes.TRACK(), TapAesSboxVerifier(MAINNET_AES_VERIFIER));
+        vm.stopPrank();
+
+        FixtureERC20 bem = new FixtureERC20("Fixture BEM", "F-BEM");
+        vm.etch(MAINNET_BEM, address(bem).code);
+        vm.mockCall(MAINNET_BEM, IERC20Metadata.decimals.selector, abi.encode(uint8(8)));
+        vm.etch(MAINNET_CUSTODY, hex"00");
+        vm.mockCall(MAINNET_CUSTODY, ITapeSwarmBemCustody.bem.selector, abi.encode(MAINNET_BEM));
+        vm.mockCall(MAINNET_CUSTODY, ITapeSwarmBemCustody.slots.selector, abi.encode(uint256(0)));
+        vm.mockCall(MAINNET_CUSTODY, ITapeSwarmBemCustody.totalSlots.selector, abi.encode(uint256(0)));
+        TapeSwarmBemEligibility eligibility = new TapeSwarmBemEligibility(MAINNET_CUSTODY, IERC20(MAINNET_BEM));
+        vm.etch(MAINNET_ELIGIBILITY, address(eligibility).code);
+
+        // Nonces 2–5 already belong to the stage-1 contracts installed above.
+        vm.setNonce(deployer, 6);
+        vm.broadcast(deployer);
+        DrandQuicknetEntropy entropy = new DrandQuicknetEntropy();
+        assertEq(address(entropy), MAINNET_QUICKNET);
+        vm.etch(MAINNET_V2_ROUTER, hex"00");
+        vm.etch(MAINNET_V2_FACTORY, hex"00");
+        vm.etch(MAINNET_WOKB, hex"00");
+        vm.mockCall(MAINNET_V2_ROUTER, IPolV2Router.factory.selector, abi.encode(MAINNET_V2_FACTORY));
+        vm.mockCall(MAINNET_V2_ROUTER, IPolV2Router.WETH.selector, abi.encode(MAINNET_WOKB));
+        vm.setNonce(deployer, 9);
     }
 
     function _expectScriptRevert(DeployXLayer script, string memory reason) private {

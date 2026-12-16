@@ -179,6 +179,10 @@ contract FixtureVerification is INetlistScore, IBemStaking, IEntropy, IParetoVer
             return new IRISHuntArena(engine);
         }
 
+        function _paretoVerifier() internal virtual returns (IParetoVerifier) {
+            return fixtures;
+        }
+
         function _deployProtocol() internal {
             vm.warp(1_800_000_000);
             genesis = new GenesisEmissionVault(address(this));
@@ -209,7 +213,7 @@ contract FixtureVerification is INetlistScore, IBemStaking, IEntropy, IParetoVer
                 address(this)
             );
             iris = _createArena(fab);
-            pareto = new PoADParetoAndIP(fab, fixtures, ITapeSwarmAdapter(address(0)), address(this));
+            pareto = new PoADParetoAndIP(fab, _paretoVerifier(), ITapeSwarmAdapter(address(0)), address(this));
             genesis.setPools(address(mining), address(pareto));
             mining.setSource(fab);
             boards.setArena(address(iris));

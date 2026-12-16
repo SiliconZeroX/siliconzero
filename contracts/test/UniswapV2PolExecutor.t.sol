@@ -188,6 +188,26 @@ contract UniswapV2PolExecutorTest is Test {
         _assertSettlement(lp, bem);
     }
 
+    function testMissingBEMAndShortPairFundsPreserveRevenueUntilTopUp() public {
+        PolV2FixturePair lp = _warmPair(address(bem));
+        vm.deal(address(vault), NATIVE_REVENUE);
+        vm.expectRevert(POLBuybackVault.InvalidRevenue.selector);
+        vault.distributeExternalRevenue(address(bem), BEM_REVENUE, 7 ether, SIL_FOR_PAIR, 11 ether, block.timestamp);
+        bem.mint(address(vault), BEM_REVENUE);
+        vm.prank(address(vault));
+        sil.transfer(address(this), 1);
+        vm.expectRevert(POLBuybackVault.InvalidRevenue.selector);
+        vault.distributeExternalRevenue(address(bem), BEM_REVENUE, 7 ether, SIL_FOR_PAIR, 11 ether, block.timestamp);
+        assertEq(vault.availableRevenue(address(bem)), BEM_REVENUE);
+        assertEq(vault.lastBuybackAt(address(bem)), 0);
+        assertEq(lp.balanceOf(vault.LP_SINK()), 0);
+        sil.transfer(address(vault), 1);
+        vault.distributeExternalRevenue(address(bem), BEM_REVENUE, 7 ether, SIL_FOR_PAIR, 11 ether, block.timestamp);
+        assertEq(vault.availableRevenue(address(0)), NATIVE_REVENUE);
+        assertEq(vault.dividendReserve(address(bem)), 200_000_000);
+        assertEq(lp.balanceOf(vault.LP_SINK()), 11 ether);
+    }
+
     function testCreatesMissingPairAndReturnsActualLpToVault() public {
         bem.mint(address(vault), BEM_REVENUE);
         vm.startPrank(address(vault));
