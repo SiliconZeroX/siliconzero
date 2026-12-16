@@ -1,6 +1,6 @@
-# X Layer 主网预激活部署预演
+# X Layer 主网预激活部署预演（历史记录）
 
-本页保留首轮预演记录。最新 BEM 与 Orand 适配器、待确认费率和完整预演命令见 [X Layer 主网费用与适配器确认单](XLAYER_PRELAUNCH_PARAMETERS.md)。
+本页保留首轮预演的参数、命令与结果。现行主网核心脚本使用已部署的阶段 1 基础设施和 Quicknet，主网费率由脚本固定。当前命令见 [Step 1 主网核心合约只读预演](XLAYER_PRELAUNCH_PARAMETERS.md#step-1-主网核心合约只读预演)。Quicknet 流片、IRIS 和探针分叉测试见 [Quicknet 分阶段部署验收](SiliconZero-Quicknet-Deployment-Review.md#196-分叉验收)。
 
 全套部署复用已上线的 Registry，并保持 Genesis 时间为 `0`、锁为 `false`。全部 21,000,000 SIL 留在创世金库，已释放纪元和流通发行量均为 `0`。
 
@@ -45,9 +45,9 @@ Orochi Orand V3 的 X Layer 地址 `0x6254c96c3d96653FCD4A7133Ff138F97656522B7` 
 
 前端在创世启动后分别核算普通挖矿、TCT1 SIL 分红及外部 OKB/BEM 分红；真实钱包交易由用户逐笔确认。材料与 IP 市场区分授权和购买。前端生产变量仅填写正式链上回执确认的地址。
 
-## 只读执行
+## 历史只读命令
 
-在 `contracts/` 运行。命令使用现有主网 RPC 和管理员公开地址。
+以下命令是首轮记录的一部分。复现时须使用当时的脚本版本与分叉区块。现行 Step 1 使用本页顶部链接中的 `xlayer196` 配置。
 
 ```powershell
 $env:DEPLOYER_ADDRESS = '0xB83e1B50D38e1eB310e32e382a735371fF48b8aA'
@@ -62,7 +62,7 @@ forge test --match-contract '^XLayerPreLaunchRehearsalTest$' --fork-url xlayer_m
 forge script script/DeployXLayer.s.sol:DeployXLayer --rpc-url xlayer_mainnet --sender $env:DEPLOYER_ADDRESS -vvv
 ```
 
-分叉演练使用真实的 Test1、BEM 和 Registry 读取与隔离模拟，质押、随机性和整套接线演练中的 DEX 响应使用测试适配器。分叉命令使用 Cancun 执行链上 BEM 字节码，生产编译目标仍保留 Paris。生产环境使用实际部署并核验的地址。最后一条命令需要整套生产依赖和运营参数齐备。Registry 的 Arena 与奖池分别是一次性绑定，正式签署前需逐笔核对交易及续办计划。
+首轮分叉演练读取真实的 Test1、BEM 和 Registry，质押、随机性和整套接线演练中的 DEX 响应使用测试适配器。当时用 Cancun 执行链上 BEM 字节码，生产编译目标为 Paris。Registry 的 Arena 与奖池分别是一次性绑定。
 
 ## 主网 RPC 预演记录
 

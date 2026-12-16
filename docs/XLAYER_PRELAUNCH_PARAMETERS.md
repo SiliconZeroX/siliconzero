@@ -1,16 +1,21 @@
 # X Layer 主网费用与适配器确认单
 
-部署复用已有 Test1 Registry，创世时间保持 `0`。创世前流通释放为 `0 SIL`。下表价格和建池预算用于无广播预演，待负责人确认。
+核心部署预演复用已有 Test1 Registry 和五个已部署的阶段 1 合约。预演中创世时间为 `0`，释放纪元和流通释放均为 `0`。主网合约费率由部署脚本固定。DEX 起池预算和执行限制是单独的运营提案。
 
-## 固定制程、费率与建池预算
+## 固定制程与主网费率
 
 v1.2 固定开放 180nm、130nm、55nm 和 25nm。7nm 和 2nm 始终使用黑盒许可及 IRIS 审计规则。
 
-| 决策项 | 提案 | 计算基准 |
+| 项目 | 主网脚本固定费率 | 合约输入（各资产最小单位） |
 | --- | ---: | --- |
 | 创世起始材料包 | **0.02 OKB 或 0.233 BEM** | `20_000_000_000_000_000` wei 或 `23_300_000` BEM 单位 |
 | 7nm 黑盒工艺授权 | **0.04 OKB 或 0.466 BEM** | `40_000_000_000_000_000` wei 或 `46_600_000` BEM 单位 |
 | 2nm 黑盒工艺授权 | **0.08 OKB 或 0.932 BEM** | `80_000_000_000_000_000` wei 或 `93_200_000` BEM 单位 |
+
+## 建池预算与执行提案
+
+| 项目 | 提案 | 计算基准 |
+| --- | --- | --- |
 | SIL/WOKB 初始池 | **20,000 SIL + 2 OKB** | 对应起始比价 `0.0001 OKB / SIL`。 |
 | SIL/BEM 初始池 | **20,000 SIL + 23.3 BEM** | 对应起始比价 `0.001165 BEM / SIL`。 |
 | 建池与后续回购执行限制 | **最小到账为刷新报价的 99%，期限 5 分钟。单次回购输入不超过对应外部资产储备的 0.5%** | 调用时设置 `minLp`、`minSilOut` 和 `deadline`。单笔大小是操作规则。 |
@@ -25,38 +30,28 @@ X Layer 区块 `78050238` 的 Uniswap V3 池 `0x2ccf8aa17f5df9fb5d51c9de12135a91
 
 快照区块 `78050230` 的活跃槽位、待解押和 BEM 余额均为 0，当前每槽位需要 100 BEM，开通费 0.1 OKB，退出等待 7 天并收取 1% 费用。第三方代理由其多签控制升级，同 ABI 的语义变化需要复核。SiliconZero 的资格合约不托管资产，也不调用 TapeSwarm 的质押或提款。[TapeSwarm 说明](https://x.com/Blonskr/status/2127237934940135785)
 
-## Orand 随机回执与 IRIS 承诺
+## 主网 Quicknet 随机源
 
-主网适配器固定使用 Orochi Orand V3 `0x6254c96c3d96653FCD4A7133Ff138F97656522B7`。官方代理、ECVRF 验证器和 epoch 读取方法均已核验。[Orand 主网部署](https://docs.orochi.network/Orand/mainnet/) · [Orand V3 源码](https://github.com/orochi-network/smart-contracts/blob/main/contracts/orand-v3/OrandProviderV3.sol)
+主网核心脚本复用 `DrandQuicknetEntropy` `0x192BD07159f7EaDf83B49dAae23285d50b67a6e0`。每笔请求固定未来 Quicknet 轮次。公开签名通过验签后固定锚区块，任何地址均可在窗口内保存其哈希。流片、黑盒审计种子和探针从这两个输入独立派生。[Quicknet 验收与阶段 1 回执](SiliconZero-Quicknet-Deployment-Review.md) · [适配器部署回执](https://www.oklink.com/x-layer/tx/0xa9024a2d359385634348f64709e78f1f284da66faebdef9368dc1dc144861e91)
 
-1. 工厂与适配器做一次性绑定。由 Orand 服务提供绑定本合约、链和专用种子的 epoch 0 签名及证明。启动函数核验专用签名、经过验证的 VRF 结果及序号，然后才接受订单。
-2. 每个需要随机性的工单在提交时固定唯一的未来 epoch，跳过可能在途的 epoch。经 `verifyNextEpoch` 逐轮验真，把通过完整 ECVRF 的结果与前轮及链上发布结果关联。相同未发布轮次的请求可每 10 分钟重试。24 小时内未被本合约认证的回执不阻止退款。
-3. 认证黑盒工单时固定未来第 2 个区块。随机结果和这个区块的哈希共同派生公开审计种子。成功黑盒在区块哈希可用后才能结算，任意地址都可在最近 256 个区块的查询窗口内保存固定哈希。
+主网当前适配器已有代码，OKLink 源码验证待确认，`fab` 与 `arena` 均未绑定。Orochi Orand V3 保留为可选适配器。其 receiver 启用仍依赖 Orochi 签发的专用 epoch 0 签名及证明。[Orand 主网部署](https://docs.orochi.network/Orand/mainnet/)
 
-正式运营仍需为部署后的 receiver 取得 Orochi 签发的专用 seed 证明和后续回执。适配器固定验证器、公钥和签名者。上游参数变化时受影响的新工单暂停，超时仍可按规则退款。测试网 1952 的文档地址经两条官方 RPC 读取均无合约代码。当前接入结论见 [v1.2 安全自检报告](SiliconZero-mainnet-v1.2-security-check.md)。
+## Step 1 主网核心合约只读预演
 
-## 无广播预演命令
-
-在 `contracts/` 内运行。以下命令只读执行，保留 `genesisStartTime=0`。
+在 `contracts/` 目录执行。`xlayer196` 配置以 Cancun 构建匹配阶段 1 已部署的合约，并用 Prague 执行 X Layer 分叉。部署钱包使用现有 Registry 管理员的公开地址。预演只需要该地址。
 
 ```powershell
+$env:FOUNDRY_PROFILE = 'xlayer196'
 $env:DEPLOYER_ADDRESS = '0xB83e1B50D38e1eB310e32e382a735371fF48b8aA'
 $env:ALLOW_MAINNET_DEPLOY = 'true'
 $env:ALLOW_CORE_V12_BROADCAST = 'false'
-$env:EXISTING_REGISTRY_ADDRESS = '0x21f89cF1622a10E4795D689E81109B558118c09B'
-$env:DEPLOY_XLAYER_ADAPTERS = 'true'
-$env:STARTER_OKB_WEI = '20000000000000000'
-$env:STARTER_BEM_UNITS = '23300000'
-$env:LICENSE_7NM_OKB_WEI = '40000000000000000'
-$env:LICENSE_2NM_OKB_WEI = '80000000000000000'
-$env:LICENSE_7NM_BEM_UNITS = '46600000'
-$env:LICENSE_2NM_BEM_UNITS = '93200000'
-
-forge script script/DeployXLayer.s.sol:DeployXLayer --evm-version cancun --rpc-url xlayer_mainnet --sender $env:DEPLOYER_ADDRESS -vvv
-forge test --match-contract '^XLayerPreLaunchRehearsalTest$' --evm-version cancun --fork-url xlayer_mainnet --fork-block-number 78053343 -vvv --threads 1
+$env:ALLOW_QUICKNET_BIND = 'false'
+forge script script/DeployXLayer.s.sol:DeployXLayer --rpc-url xlayer_mainnet --sender $env:DEPLOYER_ADDRESS -vvv
 ```
 
-脚本在只读环境中模拟构建 TapeSwarm、Orand、Mul4×6 与 AES S-Box 验证器、Uniswap V2 POL 执行器、独立 EDA 悬赏市场和核心合约。主网预演用 Cancun EVM 兼容 BEM 和第三方模块。PQC Dilithium/NTT 仍需独立验证器。
+脚本复用既有 Registry、TapeCode-Test1、中立评分器与五个阶段 1 合约，并读取两条已注册赛道。候选交易在分叉内创建并连接核心合约、独立 EDA 悬赏市场和 Uniswap V2 POL 执行器。Quicknet 在分叉中连接候选工厂和 IRIS。Registry 的 Arena、矿池与两个分红池保持未绑定，候选 Genesis 的时间为 `0`、锁为 `false`、释放纪元为 `0`。`setArena`、`setRewardPools` 与 `ActivateGenesis.s.sol` 属于后续各自独立的步骤。[已部署合约地址](../README.md#x-layer-mainnet-chain-id-196-deployments)
+
+**2026-12-10 预演结果。** X Layer 主网区块 `78,146,563` 上通过，生成 19 笔候选交易（10 笔 `CREATE`、9 笔配置调用），其中 Registry 接线与创世激活均为 0 笔，广播回执为 0。总计估算 `30,353,698 gas`，按 `0.040000001 gwei` 为 `0.001214147950353698 OKB`。EDA 悬赏的两条赛道均通过 `trackSupported` 检查，PoAD/IP 两条赛道均已配置参考区间。Quicknet 的流片与 IRIS 绑定发生在分叉内，模拟 Genesis 保持 `genesisStartTime=0`、`genesisLocked=false`、释放纪元 `0`。
 
 ## 2026-12-09 历史预演记录
 
@@ -71,4 +66,4 @@ forge test --match-contract '^XLayerPreLaunchRehearsalTest$' --evm-version cancu
 | 合约回归 | 73 个本地用例通过，另有 1 个 X Layer 分叉用例通过。已部署 Registry 的字节码校验使用原 Paris 编译目标，实际主网分叉使用 Cancun 执行外部合约。 |
 | 前端 | 42 项测试和静态生产构建通过。 |
 
-脚本打印的地址均为模拟地址。正式连入前端须使用实际链上回执。
+脚本打印的 `CANDIDATE_` 字段均为模拟核心地址。Step 1 保留现有预激活配置，仅在完整接线和链上回执核验后启用其余模块。参见[候选清单、分阶段复核与 Quicknet 监控](../ops/README.md)。
