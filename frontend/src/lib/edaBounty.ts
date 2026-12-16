@@ -155,8 +155,9 @@ function truthTable(pins: number, read: (input: number) => number) {
   return masks;
 }
 
-export function verifyEdaNetlist(track: EdaTrack, netlist: Hex): CircuitMetrics | null {
-  const spec = EDA_TRACKS.find(({ id }) => id === track)!;
+export function inspectEdaNetlist(track: EdaTrack, netlist: Hex) {
+  const spec = EDA_TRACKS.find(({ id }) => id === track);
+  if (!spec || netlist.length > 2 + 2 * (16 + 7 * spec.maxGates) || !/^0x(?:[\da-f]{2})+$/i.test(netlist)) return null;
   const { pins, maxGates } = spec;
   const data = hexToBytes(netlist);
   const gates = (data.length - 16) / 7;
@@ -178,11 +179,74 @@ export function verifyEdaNetlist(track: EdaTrack, netlist: Hex): CircuitMetrics 
   const outputs = signals.slice(-pins);
   const expected = track === "PoD-AES-SBox" ? AES_OUTPUTS : truthTable(pins, (input) => (input & 15) * (input >> 4));
   if (outputs.some((value, i) => value !== expected[i])) return null;
-  return { gates, depth: Math.max(...depths.slice(-pins)), area: gates * 4 };
+  const outputDepths = depths.slice(-pins);
+  return { metrics: { gates, depth: Math.max(...outputDepths), area: gates * 4 }, outputDepths, outputMasks: outputs };
 }
 
-export function parseEdaAmount(value: string) {
-  return /^\d{1,12}(\.\d{1,18})?$/.test(value) ? parseUnits(value, 18) : 0n;
+export function verifyEdaNetlist(track: EdaTrack, netlist: Hex): CircuitMetrics | null {
+  return inspectEdaNetlist(track, netlist)?.metrics ?? null;
+}
+
+export type EdaDesign = {
+  track: EdaTrack;
+  kind: "local" | "reference" | "example" | "submission";
+  author: string;
+  name: string;
+  netlist: Hex;
+  hash: Hex;
+  metrics: CircuitMetrics;
+  outputDepths: number[];
+  outputMasks: bigint[];
+};
+
+// Recover one inspected result directly from the verified bit-sliced output words.
+export function edaOutputAt({ outputMasks }: EdaDesign, vector: number) {
+  if (!Number.isInteger(vector) || vector < 0 || vector >= (1 << outputMasks.length)) throw new RangeError("Invalid test vector");
+  return outputMasks.reduce((value, word, bit) => value | (Number((word >> BigInt(vector)) & 1n) << bit), 0);
+}
+
+export function localEdaDesign(track: EdaTrack, name: string, netlist: Hex): EdaDesign | null {
+  const result = inspectEdaNetlist(track, netlist);
+  if (!result) return null;
+  return { track, kind: "local", author: "", name, netlist, hash: keccak256(netlist), ...result };
+}
+
+// Audit every static entry locally. A supplied score, hash or label never overrides the circuit.
+export function edaDesignsForTrack(track: EdaTrack, entries: readonly {
+  track: string; kind: string; author: string; name: string; netlist: string; hash: string;
+}[]) {
+  const reference = localEdaDesign(track, "", buildReferenceNetlist(track))!;
+  const designs: EdaDesign[] = [{ ...reference, kind: "reference" }];
+  const seen = new Set<string>([reference.hash]);
+  for (const { track: id, kind, author, name, netlist, hash } of entries) {
+    if (id !== track || (kind !== "example" && kind !== "submission") || seen.has(hash)) continue;
+    const design = localEdaDesign(track, name, netlist as Hex);
+    if (!design || design.hash !== hash) continue;
+    seen.add(hash);
+    designs.push({ ...design, author, kind });
+  }
+  return designs.sort((a, b) => a.metrics.gates - b.metrics.gates || a.metrics.depth - b.metrics.depth || a.hash.localeCompare(b.hash));
+}
+
+export function passesEdaChallenge({ track, metrics }: EdaDesign) {
+  return track === "PoD-Mul4x6" && metrics.gates < 194 && metrics.depth <= 27;
+}
+
+// Match challenges/build.mjs. Keep file names and private local metadata out of a public entry.
+export function buildEdaEntry(design: EdaDesign, name: string, author: string) {
+  if (design.kind !== "local" || !passesEdaChallenge(design)
+    || ![name, author].every(value => /^[\p{L}\p{N}_.-][\p{L}\p{N} ._-]{0,39}$/u.test(value))) return null;
+  return { filename: design.hash.slice(2) + ".json", json: JSON.stringify({ author, name, netlist: design.netlist }, null, 2) };
+}
+
+export function edaDecimals(asset: EdaAsset) {
+  return asset === "BEM" ? 8 : 18;
+}
+
+export function parseEdaAmount(value: string, asset: EdaAsset = "OKB") {
+  const decimals = edaDecimals(asset);
+  if (!/^\d{1,12}(\.\d{1,18})?$/.test(value) || (value.split(".")[1]?.length ?? 0) > decimals) return 0n;
+  return parseUnits(value, decimals);
 }
 
 const simulatedMarket = "0x0000000000000000000000000000000000000001";
@@ -200,7 +264,7 @@ function commitment(id: number, netlist: Hex, salt: Hex) {
 
 export type BountyForm = { track: EdaTrack; asset: EdaAsset; amount: bigint; maxGates: number; maxDepth: number; maxArea: number };
 type Bounty = BountyForm & { id: number; deadline: number };
-type Commit = { block: number; digest: Hex; salt: Hex };
+type Commit = { block: number; digest: Hex; salt: Hex; netlist: Hex; fromLab: boolean };
 export type EdaDemoState = {
   block: number;
   bounty?: Bounty;
@@ -210,7 +274,7 @@ export type EdaDemoState = {
   invalidSolution: boolean;
 };
 export const initialEdaDemoState: EdaDemoState = { block: 1, invalidSolution: false };
-export type EdaDemoAction = { type: "publish"; form: BountyForm } | { type: "commit"; salt: Hex }
+export type EdaDemoAction = { type: "publish"; form: BountyForm } | { type: "commit"; salt: Hex; netlist?: Hex }
   | { type: "advance" | "expire" | "reveal" | "refund" };
 
 export function edaDemoReducer(state: EdaDemoState, action: EdaDemoAction): EdaDemoState {
@@ -230,13 +294,16 @@ export function edaDemoReducer(state: EdaDemoState, action: EdaDemoAction): EdaD
   }
   if (block >= bounty.deadline) return state;
 
-  if (action.type === "commit" && !commit) {
+  if (action.type === "commit" && (!commit || state.invalidSolution)) {
     const { salt } = action;
-    const digest = commitment(bounty.id, buildReferenceNetlist(bounty.track), salt);
-    return { ...state, commit: { block, digest, salt } };
+    // Snapshot the exact bytes so changing the Lab selection cannot change a pending reveal.
+    const netlist = action.netlist ?? buildReferenceNetlist(bounty.track);
+    if (!verifyEdaNetlist(bounty.track, netlist) || !/^0x[\da-f]{64}$/i.test(salt)) return state;
+    const digest = commitment(bounty.id, netlist, salt);
+    return { ...state, invalidSolution: false, commit: { block, digest, salt, netlist, fromLab: !!action.netlist } };
   }
   if (action.type === "reveal" && commit && block > commit.block) {
-    const netlist = buildReferenceNetlist(bounty.track);
+    const { netlist } = commit;
     const metrics = verifyEdaNetlist(bounty.track, netlist);
     if (commit.digest !== commitment(bounty.id, netlist, commit.salt) || !metrics ||
       metrics.gates > bounty.maxGates || metrics.depth > bounty.maxDepth || metrics.area > bounty.maxArea) {

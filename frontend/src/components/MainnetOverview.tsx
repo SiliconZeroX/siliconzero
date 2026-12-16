@@ -9,13 +9,13 @@ import { GdsMicroscopeCanvas } from "./GdsMicroscopeCanvas";
 import { ActivationProgress, type ActivationSource } from "./LaunchBanner";
 import { Metric, SectionTitle } from "./ui";
 
-export function HeroIllustration({ activationCount, source }: { activationCount: bigint | null; source: ActivationSource }) {
+export function HeroIllustration({ activationCount, source, verified }: { activationCount: bigint | null; source: ActivationSource; verified?: MainnetOverviewProps["verified"] }) {
   return <div className="hero-glass">
     <div className="hero-visual" aria-hidden="true">
       <div className="hero-wafer">{Array.from({ length: 24 }, (_, index) => <i key={index} />)}</div>
       <div className="hero-euv-line" />
     </div>
-    <ActivationProgress activationCount={activationCount} source={source} />
+    <ActivationProgress activationCount={activationCount} source={source} verified={verified} />
   </div>;
 }
 
@@ -24,6 +24,8 @@ type MainnetOverviewProps = {
   source: ActivationSource;
   verifyHref?: string;
   verification?: ReactNode;
+  registryStats?: ReactNode;
+  verified?: { active: number; stale: number };
   microscope?: ReactNode;
   children?: ReactNode;
 };
@@ -34,7 +36,7 @@ function formatWeight(weight: bigint, locale: string) {
   return fraction ? `${whole}.${fraction}` : whole;
 }
 
-export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-activation", verification, microscope, children }: MainnetOverviewProps) {
+export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-activation", verification, microscope, registryStats, verified, children }: MainnetOverviewProps) {
   const { locale, t } = useLocale();
   const numberLocale = locale === "zh" ? "zh-CN" : "en-US";
   const state = snapshot?.genesisState;
@@ -46,7 +48,7 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
   const genesisDetail = genesisDate
     ? <time dateTime={genesisDate}>{genesisDate.slice(0, 16).replace("T", " ")} UTC</time>
     : state === "unconfigured"
-      ? t("链上创世时钟待配置", "Genesis clock pending")
+      ? snapshot?.awaitingBinding ? t("等待矿池绑定", "Awaiting pool binding") : t("链上创世时钟待配置", "Genesis clock pending")
       : state === "unscheduled"
         ? t("链上创世时间待公布", "On-chain start time pending")
         : t("正在核对链上创世状态", "On-chain status unverified");
@@ -85,7 +87,7 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
           <a className="button button-secondary" href="?demo=1">{t("体验完整沙盒", "Try the full sandbox")}</a>
         </div>
       </div>
-      <HeroIllustration activationCount={snapshot?.registeredCount ?? null} source={source} />
+      <HeroIllustration activationCount={snapshot?.registeredCount ?? null} source={source} verified={verified} />
     </section>
 
     <nav className="quick-start" aria-labelledby="mainnet-quick-start-title">
@@ -121,6 +123,7 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
       </section>
     </div>
 
+    {registryStats}
     <div className="overview-stage">
       {microscope ?? <GdsMicroscopeCanvas />}
       <aside className="overview-aside">

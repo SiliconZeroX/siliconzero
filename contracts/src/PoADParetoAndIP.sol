@@ -17,6 +17,7 @@ contract PoADParetoAndIP is Ownable, ReentrancyGuard, IParetoStatus {
     bytes32 public constant PQC_TRACK = keccak256("PQC-Dilithium/NTT");
     bytes32 public constant SIGNER_TRACK = keccak256("Vitalik-Minimal-Signer");
     bytes32 public constant MUL_TRACK = keccak256("PoD-Mul4x6");
+    bytes32 public constant AES_TRACK = keccak256("PoD-AES-SBox");
     bytes32 public constant GAS_TRACK = keccak256("EVM-Gas");
     uint256 public constant MAX_FRONTIER = 12;
 
@@ -65,6 +66,9 @@ contract PoADParetoAndIP is Ownable, ReentrancyGuard, IParetoStatus {
         referenceBox[PQC_TRACK] = Point(20_000, 5_000, 50_000);
         referenceBox[SIGNER_TRACK] = Point(10_000, 2_000, 30_000);
         referenceBox[MUL_TRACK] = Point(1_000, 256, 2_000);
+        // Bounds are exclusive. The AES verifier allows 768 NAND gates,
+        // with depth at most the gate count and area equal to four times it.
+        referenceBox[AES_TRACK] = Point(769, 769, 3_073);
         referenceBox[GAS_TRACK] = Point(5_000, 1_000, 20_000);
     }
 

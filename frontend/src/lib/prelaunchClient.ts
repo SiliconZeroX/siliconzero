@@ -3,6 +3,7 @@ import { TCT1_ADDRESS, xLayer, xLayerClient as client } from "@/config/chains";
 import { liveDeployment } from "@/config/prelaunch";
 import { genesisClockAbi, miningConnectionsAbi, tapeCodeTest1Abi, test1RegistryAbi, test1TransferEvent } from "./abis";
 import { TEST1_COLLECTION } from "./tapeNetlist";
+import { cachedBoardIds } from "./registryStats";
 
 const UINT256_LIMIT = 1n << 256n;
 const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
@@ -25,6 +26,7 @@ export type LiveSnapshot = {
   externalDividendPool?: Address;
   arena?: Address;
   genesisState: "unconfigured" | "unscheduled" | "scheduled" | "live";
+  awaitingBinding?: boolean;
   genesisStartTime: bigint;
 };
 
@@ -32,6 +34,9 @@ export type LiveToken = {
   tokenId: bigint;
   owner: Address;
   active: boolean;
+  registeredHolder: Address;
+  stale: boolean;
+  version: number;
   feeBps: number;
   marketOpen: boolean;
   tier: number | null;
@@ -65,7 +70,6 @@ export function requireLiveDeployment() {
 
 export async function readLiveSnapshot(): Promise<LiveSnapshot> {
   const deployment = requireLiveDeployment();
-  if (deployment.invalidGenesis) throw new LiveRegistryError("The optional Genesis vault address is invalid for this build.");
   const [chainId, block] = await Promise.all([client.getChainId(), client.getBlock({ blockTag: "latest" })]);
   if (chainId !== xLayer.id || block.number === null) throw new LiveRegistryError("The configured RPC did not return an X Layer Mainnet block.");
   const blockNumber = block.number;
@@ -84,6 +88,13 @@ export async function readLiveSnapshot(): Promise<LiveSnapshot> {
     throw new LiveRegistryError("The configured registry does not match the official X Layer Test1 collection.");
   }
   const registryStatus = { blockNumber, registeredCount, registeredWeight, miningPool, dividendPool, externalDividendPool, arena };
+  // Core Step 1 exports the proposed vault before the one-time pool binding.
+  // Keep Registry operations available, never trust this vault as a launch signal.
+  if (miningPool === zeroAddress) return {
+    ...registryStatus, genesisStartTime: 0n, genesisState: "unconfigured",
+    awaitingBinding: Boolean(deployment.genesis || deployment.invalidGenesis),
+  };
+  if (deployment.invalidGenesis) throw new LiveRegistryError("The optional Genesis vault address is invalid for this build.");
   if (!deployment.genesis) return { ...registryStatus, genesisStartTime: 0n, genesisState: "unconfigured" };
 
   const genesisContract = { address: deployment.genesis, abi: genesisClockAbi, blockNumber } as const;
@@ -124,9 +135,10 @@ export async function readLiveToken(tokenId: bigint, blockNumber: bigint): Promi
 }
 
 function liveToken(tokenId: bigint, owner: Address, activeHolder: Address, registration: Registration, tier: number | null, genesisHashrate: bigint | null): LiveToken {
-  const [registeredHolder, , , , feeBps, , marketOpen] = registration;
+  const [registeredHolder, , version, , feeBps, , marketOpen] = registration;
   return {
-    tokenId, owner, active: isAddressEqual(owner, activeHolder) && isAddressEqual(owner, registeredHolder),
+    tokenId, owner, registeredHolder, version, active: isAddressEqual(owner, activeHolder) && isAddressEqual(owner, registeredHolder),
+    stale: registeredHolder !== zeroAddress && activeHolder === zeroAddress && !isAddressEqual(owner, registeredHolder),
     feeBps, marketOpen, tier: tier !== null && tier >= 0 && tier <= 3 ? tier : null, genesisHashrate,
   };
 }
@@ -228,7 +240,8 @@ export async function readWalletTest1(account: Address, signal: AbortSignal, cac
   const { registry } = requireLiveDeployment();
   if (!isAddressEqual(TCT1_ADDRESS, TEST1_COLLECTION)) throw new LiveRegistryError("Wallet lookup requires the canonical Test1 collection.");
   signal.throwIfAborted();
-  const blockNumber = await client.getBlockNumber({ cacheTime: 0 });
+  const [chainId, blockNumber] = await Promise.all([client.getChainId(), client.getBlockNumber({ cacheTime: 0 })]);
+  if (chainId !== xLayer.id) throw new LiveRegistryError("Incorrect wallet discovery network.");
   signal.throwIfAborted();
   const balance = await client.readContract({
     address: TCT1_ADDRESS, abi: tapeCodeTest1Abi, functionName: "balanceOf", args: [account], blockNumber,
@@ -240,6 +253,7 @@ export async function readWalletTest1(account: Address, signal: AbortSignal, cac
   const collect = (ids: readonly bigint[]) => collectOwnedTest1(account, ids, owned, balance, blockNumber, signal);
   const needsDiscovery = () => BigInt(owned.size) < balance;
   await collect(cachedTokenIds.slice(0, LAST_TEST1_ID));
+  if (needsDiscovery()) await collect(cachedBoardIds(registry));
   if (needsDiscovery()) await collect(await readEnumerableIds(account, balance, blockNumber, signal));
   if (needsDiscovery()) {
     signal.throwIfAborted();

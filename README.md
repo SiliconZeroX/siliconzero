@@ -28,7 +28,7 @@ SiliconZero verifies TapeCode-Test1 circuits on X Layer and turns measured gate 
 
 **Mainnet status.** Pre-Launch infrastructure is deployed. The verifier router has registered [Mul4×6](https://www.oklink.com/x-layer/tx/0x12c5c21e1946550ce8e6816f6833a4c55ab43490f36ee6f66c9e8b38bde2184e) and [AES S-Box](https://www.oklink.com/x-layer/tx/0x34c03f41efa9ce972bf069ea8cb962a06ee5ba1b3c732708eb21593909583fd1). Test1 holders can soft-register their boards and set MPW rental terms. The Registry's mining, SIL dividend, external dividend and IRIS bindings are unset. Quicknet's Fab and Arena bindings are unset. Genesis remains unscheduled, with no SIL mining or issuance. The wallet-free sandbox still demonstrates the full workflows.
 
-The [X Layer pre-launch parameters](docs/XLAYER_PRELAUNCH_PARAMETERS.md) record the proposed launch configuration, verified TapeSwarm and Orand integrations, and full-stack dry-run instructions against the existing Registry. The production deployment script leaves Genesis unscheduled. The [initial rehearsal](docs/XLAYER_PRELAUNCH_REHEARSAL.md) records the prior fixture-backed checks.
+The core deployment Step 1 dry run reuses the existing Registry, both registered verifiers, their router, the TapeSwarm BEM eligibility adapter and the deployed Quicknet entropy adapter. The script leaves the Registry setters and Genesis scheduling for later steps. See the [current Step 1 PowerShell recipe and mainnet fees](docs/XLAYER_PRELAUNCH_PARAMETERS.md#step-1-主网核心合约只读预演) and the [deployment checklist](DEPLOY_CHECKLIST.md). The [initial rehearsal](docs/XLAYER_PRELAUNCH_REHEARSAL.md) preserves the prior fixture-backed checks.
 
 See the [v1.2 core contract security review](docs/SiliconZero-mainnet-v1.2-security-check.md) for the latest test evidence, Orand access checks and remaining dependencies.
 
@@ -57,6 +57,8 @@ The [Quicknet deployment review](docs/SiliconZero-Quicknet-Deployment-Review.md)
 | [`frontend/`](frontend/) | Next.js static app, public-chain readers, judge sandbox and tests |
 | [`docs/`](docs/) | Whitepaper and hackathon reviewer notes |
 | [`examples/`](examples/) | Read-only and offline developer tools for Quicknet, IRIS and EDA bounties |
+| [`challenges/`](challenges/) | Mul4×6 challenge rules, reproducible benchmark and reviewed public entries |
+| [`ops/`](ops/) | Unsigned launch checks, deployment recovery and Quicknet monitoring |
 | [`DEPLOY_CHECKLIST.md`](DEPLOY_CHECKLIST.md) | Deployment and environment setup |
 
 ## Quick Start & Verification
@@ -89,9 +91,19 @@ npm run dev
 
 Open `http://localhost:3000/?demo=1` to try the sandbox locally. For a mainnet-configured local build, copy [`frontend/env.example`](frontend/env.example) to `frontend/.env.local` to use the public Registry address and creation block shown above. The static production build is in `frontend/out/`.
 
-**Verification.** Run the local Foundry suite under Paris for the pinned Registry bytecode. Use Cancun for the separate X Layer fork rehearsal so it can execute the upstream BEM contracts. The last logged results and static frontend checks appear in the [deployment rehearsal records](docs/XLAYER_PRELAUNCH_PARAMETERS.md#2026-12-09-历史预演记录).
+**Verification.** Use the default Paris profile for the original Registry and the `xlayer196` profile for the deployed infrastructure. The latter compiles for Cancun and runs with Prague execution rules. The [rehearsal notes](ops/README.md) distinguish local tests, historical vectors and live RPC reads. The local review covered 70 frontend tests and 146 Foundry tests across the required profiles and forks.
+
+The mainnet dashboard distinguishes raw Registry entries, current holders and transfers awaiting synchronization. A failed read leaves a metric unavailable. Quicknet job preparation produces unsigned calls only. Mainnet financial actions stay gated by the configured contracts and their Genesis state.
 
 ## AI Agent and Developer Quick Start
+
+Start with a local circuit. Open `/#eda` on your development server or run the [offline lab](challenges/README.md) from the repository root. The lab verifies all 1,024 Mul4×6 inputs or all 256 AES S-box inputs. The [public benchmark](challenges/) accepts Mul4×6 designs with fewer than 194 NAND gates and depth at most 27. Only reviewed entries are ranked. It has no live reward pool.
+
+```sh
+npm ci --prefix examples --ignore-scripts
+node examples/eda-lab.mjs score --track PoD-Mul4x6 --netlist examples/fixtures/mul4x6.tapnet
+npm --prefix examples test
+```
 
 The [bilingual examples guide](examples/README.md) shows how to fetch a public Quicknet signature, generate an IRIS witness for a specified hunter and chip, and prepare EDA commit and reveal calldata for a `tapnet/1` design. The examples use public reads or local computation and produce unsigned calldata. Try the simulated sponsor and solver flow first. [EDA Bounties sandbox](https://siliconzero.xyz/?demo=1#eda)
 

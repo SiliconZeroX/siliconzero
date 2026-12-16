@@ -7,14 +7,13 @@ import { fabOccupancyAbi, miningConnectionsAbi } from "./abis";
 import { readLiveSnapshot, requireLiveDeployment, type LiveSnapshot } from "./prelaunchClient";
 import { switchToXLayer, walletAccount, walletChainId, type WalletConnection } from "./prelaunchWallet";
 
-const MUL_TRACK = keccak256(stringToHex("PoD-Mul4x6"));
-const MAX_GATES = 384;
-const HEADER = "0x5441504e455401000000000a0000000a";
-export const MAX_MUL_NETLIST_BYTES = 16 + 7 * MAX_GATES;
+import { EDA_TRACKS, type EdaTrack, verifyEdaNetlist } from "./edaBounty";
 
 const paretoSetting = process.env.NEXT_PUBLIC_PARETO_ADDRESS?.trim();
-const mulVerifierSetting = process.env.NEXT_PUBLIC_MUL_VERIFIER_ADDRESS?.trim();
-const mulVerifierHash = process.env.NEXT_PUBLIC_MUL_VERIFIER_CODE_HASH?.trim().toLowerCase();
+const verificationSettings = {
+  "PoD-Mul4x6": [process.env.NEXT_PUBLIC_MUL_VERIFIER_ADDRESS, process.env.NEXT_PUBLIC_MUL_VERIFIER_CODE_HASH],
+  "PoD-AES-SBox": [process.env.NEXT_PUBLIC_AES_SBOX_VERIFIER_ADDRESS, process.env.NEXT_PUBLIC_AES_SBOX_VERIFIER_CODE_HASH],
+} as const;
 export const liveParetoConfigured = Boolean(paretoSetting);
 
 const paretoAbi = parseAbi([
@@ -38,19 +37,19 @@ const silAbi = parseAbi([
   "function approve(address spender, uint256 value) returns (bool)",
 ]);
 const routerAbi = parseAbi(["function verifiers(bytes32 track) view returns (address)"]);
-const mulVerifierAbi = parseAbi([
+const leafVerifierAbi = parseAbi([
   "function TRACK() view returns (bytes32)", "function MAX_GATES() view returns (uint256)",
   "function verify(bytes32 track, bytes netlist) view returns (bytes32 structuralHash, uint32 gates, uint32 depth, uint32 area)",
 ]);
 
-type LiveParetoContext = { address: Address; sil: Address; verifier: Address; mulVerifier: Address | null; blockNumber: bigint; genesisState: LiveSnapshot["genesisState"] };
-export type LiveBlueprint = { fingerprint: Hex; author: Address; gates: number; depth: number; area: number; price: bigint; listed: boolean };
-type PurchaseTerms = Pick<LiveBlueprint, "fingerprint" | "author" | "price">;
+type LiveParetoContext = { trackName: EdaTrack; trackId: Hex; address: Address; sil: Address; verifier: Address; leafVerifier: Address | null; blockNumber: bigint; genesisState: LiveSnapshot["genesisState"] };
+export type LiveBlueprint = { trackName: EdaTrack; fingerprint: Hex; author: Address; gates: number; depth: number; area: number; price: bigint; listed: boolean };
+type PurchaseTerms = Pick<LiveBlueprint, "trackName" | "fingerprint" | "author" | "price">;
 export type LivePurchaseQuote = { balance: bigint; allowance: bigint; licensed: boolean; spender: Address };
-export type LiveMulDesign = Pick<LiveBlueprint, "fingerprint" | "gates" | "depth" | "area"> & { netlist: Hex };
+export type LiveDesign = Pick<LiveBlueprint, "fingerprint" | "gates" | "depth" | "area"> & { netlist: Hex };
 export type LiveParetoFrontier = LiveParetoContext & { designs: LiveBlueprint[] };
 export type LiveParetoAction =
-  | { type: "submit"; design: LiveMulDesign }
+  | { type: "submit"; design: LiveDesign }
   | { type: "list"; fingerprint: Hex; price: bigint; listed: boolean }
   | { type: "approve"; design: PurchaseTerms }
   | { type: "buy"; design: PurchaseTerms };
@@ -58,7 +57,11 @@ export type LiveParetoAction =
 const validAddress = (value: string | undefined): value is Address => Boolean(value && isAddress(value) && !isAddressEqual(value, zeroAddress));
 const hasCode = (value: Hex | undefined): value is Hex => Boolean(value && value !== "0x");
 
-async function readLiveParetoContext(): Promise<LiveParetoContext> {
+async function readLiveParetoContext(trackName: EdaTrack): Promise<LiveParetoContext> {
+  const trackId = keccak256(stringToHex(trackName));
+  const spec = EDA_TRACKS.find(s => s.id === trackName)!;
+  const [setting, expectedHash] = verificationSettings[trackName];
+  const leafVerifierSetting = setting?.trim(), leafVerifierHash = expectedHash?.trim().toLowerCase();
   const { registry, genesis } = requireLiveDeployment();
   if (!validAddress(paretoSetting) || !genesis) throw new Error("Missing configured Pareto contract or Genesis vault.");
   const { blockNumber, miningPool, genesisState } = await readLiveSnapshot();
@@ -96,34 +99,34 @@ async function readLiveParetoContext(): Promise<LiveParetoContext> {
     throw new Error("Fab or SIL contract links could not be verified.");
   }
 
-  let mulVerifier: Address | null = null;
-  if (validAddress(mulVerifierSetting) && mulVerifierHash && /^0x[0-9a-f]{64}$/.test(mulVerifierHash)) {
-    const resolved = isAddressEqual(verifier, mulVerifierSetting) ? verifier : await client.readContract({
-      address: verifier, abi: routerAbi, functionName: "verifiers", args: [MUL_TRACK], blockNumber,
+  let leafVerifier: Address | null = null;
+  if (validAddress(leafVerifierSetting) && isAddressEqual(leafVerifierSetting, spec.address) && leafVerifierHash && /^0x[0-9a-f]{64}$/.test(leafVerifierHash)) {
+    const resolved = isAddressEqual(verifier, leafVerifierSetting) ? verifier : await client.readContract({
+      address: verifier, abi: routerAbi, functionName: "verifiers", args: [trackId], blockNumber,
     });
-    if (isAddressEqual(resolved, mulVerifierSetting)) {
-      const leaf = { address: resolved, abi: mulVerifierAbi, blockNumber } as const;
+    if (isAddressEqual(resolved, leafVerifierSetting)) {
+      const leaf = { address: resolved, abi: leafVerifierAbi, blockNumber } as const;
       const [leafCode, track, maximum] = await Promise.all([
         isAddressEqual(resolved, verifier) ? verifierCode : client.getCode({ address: resolved, blockNumber }),
         client.readContract({ ...leaf, functionName: "TRACK" }),
         client.readContract({ ...leaf, functionName: "MAX_GATES" }),
       ]);
-      if (hasCode(leafCode) && keccak256(leafCode) === mulVerifierHash && track === MUL_TRACK && maximum === BigInt(MAX_GATES)) {
-        mulVerifier = resolved;
+      if (hasCode(leafCode) && keccak256(leafCode) === leafVerifierHash && track === trackId && maximum === BigInt(spec.maxGates)) {
+        leafVerifier = resolved;
       }
     }
   }
-  return { address, sil, verifier, mulVerifier, blockNumber, genesisState };
+  return { trackName, trackId, address, sil, verifier, leafVerifier, blockNumber, genesisState };
 }
 
 async function readBlueprint(context: LiveParetoContext, fingerprint: Hex): Promise<LiveBlueprint | null> {
   const contract = { address: context.address, abi: paretoAbi, args: [fingerprint], blockNumber: context.blockNumber } as const;
   const [author, track, point, price, listed] = await client.readContract({ ...contract, functionName: "blueprints" });
-  return author === zeroAddress || track !== MUL_TRACK ? null : { fingerprint, author, ...point, price, listed };
+  return author === zeroAddress || track !== context.trackId ? null : { trackName: context.trackName, fingerprint, author, ...point, price, listed };
 }
 
 async function quotePurchase(context: LiveParetoContext, terms: PurchaseTerms, buyer: Address): Promise<LivePurchaseQuote> {
-  if (!context.mulVerifier || context.genesisState !== "live" || isAddressEqual(terms.author, buyer)) throw new Error("Purchase unavailable.");
+  if (!context.leafVerifier || context.genesisState !== "live" || isAddressEqual(terms.author, buyer)) throw new Error("Purchase unavailable.");
   const { address: spender, sil, blockNumber } = context;
   const market = { address: spender, abi: paretoAbi, blockNumber } as const;
   const token = { address: sil, abi: silAbi, blockNumber } as const;
@@ -141,14 +144,14 @@ async function quotePurchase(context: LiveParetoContext, terms: PurchaseTerms, b
 }
 
 export async function readLivePurchaseQuote(terms: PurchaseTerms, buyer: Address) {
-  return quotePurchase(await readLiveParetoContext(), terms, buyer);
+  return quotePurchase(await readLiveParetoContext(terms.trackName), terms, buyer);
 }
 
-export async function readLiveParetoFrontier(): Promise<LiveParetoFrontier> {
-  const context = await readLiveParetoContext();
-  if (!context.mulVerifier) return { ...context, designs: [] };
+export async function readLiveParetoFrontier(trackName: EdaTrack): Promise<LiveParetoFrontier> {
+  const context = await readLiveParetoContext(trackName);
+  if (!context.leafVerifier) return { ...context, designs: [] };
   const fingerprints = await client.readContract({
-    address: context.address, abi: paretoAbi, functionName: "frontierOf", args: [MUL_TRACK], blockNumber: context.blockNumber,
+    address: context.address, abi: paretoAbi, functionName: "frontierOf", args: [context.trackId], blockNumber: context.blockNumber,
   });
   if (fingerprints.length > 12 || new Set(fingerprints).size !== fingerprints.length) throw new Error("Invalid Pareto frontier.");
   const designs = await Promise.all(fingerprints.map((fingerprint) => readBlueprint(context, fingerprint)));
@@ -156,10 +159,10 @@ export async function readLiveParetoFrontier(): Promise<LiveParetoFrontier> {
   return { ...context, designs: designs.filter((design) => design !== null) };
 }
 
-export function parseMulNetlist(bytes: Uint8Array): Hex {
-  if (bytes.length < 86 || bytes.length > MAX_MUL_NETLIST_BYTES || (bytes.length - 16) % 7 !== 0
-    || bytesToHex(bytes.subarray(0, 16)) !== HEADER) throw new Error("Invalid PoD-Mul4x6 TAPNET input.");
-  return bytesToHex(bytes);
+export function parseTrackNetlist(track: EdaTrack, bytes: Uint8Array): Hex {
+  const hex = bytesToHex(bytes);
+  if (!verifyEdaNetlist(track, hex)) throw new Error("Invalid TAPNET design for this track");
+  return hex;
 }
 
 export function parseBlueprintPrice(price: string) {
@@ -169,25 +172,25 @@ export function parseBlueprintPrice(price: string) {
   return wei;
 }
 
-async function verifyMul(netlist: Hex, context: LiveParetoContext): Promise<LiveMulDesign> {
-  if (!context.mulVerifier) throw new Error("The PoD verifier could not be authenticated.");
+async function verifyDesign(netlist: Hex, context: LiveParetoContext): Promise<LiveDesign> {
+  if (!context.leafVerifier) throw new Error("The PoD verifier could not be authenticated.");
   const verify = (address: Address) => client.readContract({
-    address, abi: mulVerifierAbi, functionName: "verify", args: [MUL_TRACK, netlist], blockNumber: context.blockNumber,
+    address, abi: leafVerifierAbi, functionName: "verify", args: [context.trackId, netlist], blockNumber: context.blockNumber,
   });
   const [leaf, routed] = await Promise.all([
-    verify(context.mulVerifier),
-    isAddressEqual(context.verifier, context.mulVerifier) ? null : verify(context.verifier),
+    verify(context.leafVerifier),
+    isAddressEqual(context.verifier, context.leafVerifier) ? null : verify(context.verifier),
   ]);
   if (routed && !leaf.every((field, i) => field === routed[i])) throw new Error("The approved verifier and routed result disagree.");
   const [hash, gates, depth, area] = leaf;
   if (hash === zeroHash || gates === 0 || depth === 0 || area === 0) throw new Error("Invalid design verification.");
-  const fingerprint = keccak256(encodeAbiParameters([{ type: "bytes32" }, { type: "bytes32" }], [MUL_TRACK, hash]));
+  const fingerprint = keccak256(encodeAbiParameters([{ type: "bytes32" }, { type: "bytes32" }], [context.trackId, hash]));
   return { fingerprint, gates, depth, area, netlist };
 }
 
-export async function verifyLiveMulDesign(netlist: Hex) {
-  const context = await readLiveParetoContext();
-  return verifyMul(netlist, context);
+export async function verifyLiveDesign(trackName: EdaTrack, netlist: Hex) {
+  const context = await readLiveParetoContext(trackName);
+  return verifyDesign(netlist, context);
 }
 
 async function assertAccount(connection: WalletConnection, current: () => WalletConnection | null) {
@@ -200,19 +203,19 @@ async function assertAccount(connection: WalletConnection, current: () => Wallet
     || !isAddressEqual(account, connection.account) || walletChainId(chain) !== xLayer.id) throw new Error("Wallet account or network changed.");
 }
 
-export async function sendLiveParetoAction(action: LiveParetoAction, connection: WalletConnection, current: () => WalletConnection | null) {
+export async function sendLiveParetoAction(trackName: EdaTrack, action: LiveParetoAction, connection: WalletConnection, current: () => WalletConnection | null) {
   const session = current();
   if (!session || session.provider !== connection.provider || !isAddressEqual(session.account, connection.account)) throw new Error("Wallet account changed.");
   await switchToXLayer(connection.provider);
-  const context = await readLiveParetoContext();
-  if (!context.mulVerifier) {
+  const context = await readLiveParetoContext(trackName);
+  if (!context.leafVerifier || context.genesisState !== "live") {
     throw new Error("The PoD verifier could not be authenticated.");
   }
   const contract = { address: context.address, abi: paretoAbi, account: connection.account, blockNumber: context.blockNumber } as const;
   const signer = createWalletClient({ account: connection.account, chain: xLayer, transport: custom(connection.provider, { retryCount: 0 }) });
 
   if (action.type === "submit") {
-    const result = await client.simulateContract({ ...contract, functionName: "verifyAndSubmit", args: [MUL_TRACK, action.design.netlist] });
+    const result = await client.simulateContract({ ...contract, functionName: "verifyAndSubmit", args: [context.trackId, action.design.netlist] });
     if (result.result !== action.design.fingerprint) throw new Error("The verified design fingerprint changed.");
     await assertAccount(connection, current);
     return signer.writeContract({ ...result.request, chain: xLayer });

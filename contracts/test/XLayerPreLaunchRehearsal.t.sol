@@ -14,7 +14,7 @@ import {TapAesSboxVerifier} from "../src/TapAesSboxVerifier.sol";
 import {TCT1MotherboardRegistry} from "../src/TCT1MotherboardRegistry.sol";
 import {TrackParetoVerifier} from "../src/TrackParetoVerifier.sol";
 import {TapeSwarmBemEligibility} from "../src/TapeSwarmBemEligibility.sol";
-import {OrandFabricationEntropy} from "../src/OrandFabricationEntropy.sol";
+import {DrandQuicknetEntropy} from "../src/DrandQuicknetEntropy.sol";
 import {UniswapV2PolExecutor} from "../src/UniswapV2PolExecutor.sol";
 import {TapMul4x6CircuitFixture} from "./TapMul4x6Verifier.t.sol";
 import {TapAesSboxCircuitFixture} from "./TapAesSboxVerifier.t.sol";
@@ -38,8 +38,8 @@ contract XLayerPreLaunchRehearsalTest is Test, DeployXLayer, TapMul4x6CircuitFix
     uint256 private constant INITIAL_RESERVE = 21_000_000 ether;
     uint256 private constant IP_PRICE = 10 ether;
 
-    function testXLayerForkDeploysAndWiresWithoutSchedulingGenesis() public {
-        vm.skip(!_hasFork(), "Run the rehearsal on an X Layer mainnet fork");
+    function testXLayerForkReusesStageOneWithoutWiringRegistryOrSchedulingGenesis() public {
+        vm.skip(!_hasFork() || block.chainid != 196 || block.number < 78_062_065, "Run with the xlayer196 profile on a post-stage-1 mainnet fork");
         assertEq(block.chainid, 196, "X Layer mainnet chain ID");
         emit log_named_uint("Pinned X Layer fork block", block.number);
 
@@ -96,35 +96,25 @@ contract XLayerPreLaunchRehearsalTest is Test, DeployXLayer, TapMul4x6CircuitFix
 
     function _deployWithVerifiedAdapters(TCT1MotherboardRegistry registry) private returns (Deployment memory deployed) {
         address administrator = registry.administrator();
-        Adapters memory adapters;
-        adapters.tct1 = TEST1_COLLECTION;
-        adapters.existingRegistry = registry;
-        adapters.bem = IERC20Metadata(BEM);
-
-        // Proposal for review. Tests never authorize mainnet parameter changes.
-        Parameters memory pricing;
-        pricing.starterOkb = 0.02 ether;
-        pricing.starterBem = 23_300_000;
-        pricing.licenseOkb = [uint256(0.04 ether), 0.08 ether];
-        pricing.licenseBem = [uint256(46_600_000), 93_200_000];
-
-        TapMul4x6Verifier verifier;
-        TapAesSboxVerifier aes;
+        Adapters memory adapters = _mainnetAdapters(administrator);
         vm.startPrank(administrator);
-        (adapters, verifier, aes) = _deployXLayerAdapters(adapters, administrator);
-        deployed = _deploy(administrator, adapters, pricing);
+        adapters.pol = _deployMainnetPolExecutor(adapters.bem, administrator);
+        deployed = _deploy(administrator, adapters, _mainnetParameters());
         vm.stopPrank();
+        _checkMainnetTracks(deployed);
         TapeSwarmBemEligibility staking = TapeSwarmBemEligibility(address(adapters.staking));
-        OrandFabricationEntropy entropy = OrandFabricationEntropy(address(adapters.entropy));
+        DrandQuicknetEntropy entropy = DrandQuicknetEntropy(address(adapters.entropy));
+        TapMul4x6Verifier verifier = TapMul4x6Verifier(MAINNET_MUL_VERIFIER);
+        TapAesSboxVerifier aes = TapAesSboxVerifier(MAINNET_AES_VERIFIER);
         TrackParetoVerifier router = TrackParetoVerifier(address(adapters.pareto));
         UniswapV2PolExecutor pol = UniswapV2PolExecutor(address(adapters.pol));
         assertEq(address(deployed.vault.bem()), BEM);
-        assertEq(address(deployed.fab.entropy()), address(entropy));
+        assertEq(address(deployed.fab.entropy()), MAINNET_QUICKNET);
         assertEq(entropy.fab(), address(deployed.fab));
         assertEq(entropy.arena(), address(deployed.iris));
-        assertEq(address(entropy.provider()), MAINNET_ORAND);
-        assertFalse(entropy.streamActive());
+        assertTrue(entropy.streamActive());
         assertEq(address(deployed.materials.staking()), address(staking));
+        assertEq(address(staking), MAINNET_BEM_ELIGIBILITY);
         assertFalse(staking.isStaking(address(1)), "Inactive wallet receives full price");
         assertEq(address(deployed.pareto.verifier()), address(router));
         assertEq(address(router.verifiers(verifier.TRACK())), address(verifier));
@@ -186,10 +176,10 @@ contract XLayerPreLaunchRehearsalTest is Test, DeployXLayer, TapMul4x6CircuitFix
         assertEq(d.genesis.pareto(), address(d.pareto));
         assertEq(d.genesis.genesisScheduleRelay(), address(d.materials));
         assertEq(address(d.mining.source()), address(d.fab));
-        assertEq(address(d.boards.miningPool()), address(d.mining));
-        assertEq(address(d.boards.dividendPool()), address(d.dividends));
-        assertEq(address(d.boards.externalDividendPool()), address(d.vault));
-        assertEq(d.boards.arena(), address(d.iris));
+        assertEq(address(d.boards.miningPool()), address(0));
+        assertEq(address(d.boards.dividendPool()), address(0));
+        assertEq(address(d.boards.externalDividendPool()), address(0));
+        assertEq(d.boards.arena(), address(0));
         assertEq(d.materials.engine(), address(d.fab));
         assertEq(d.materials.arena(), address(d.iris));
         assertEq(d.fab.arena(), address(d.iris));
@@ -264,9 +254,15 @@ contract XLayerPreLaunchRehearsalTest is Test, DeployXLayer, TapMul4x6CircuitFix
         d.pareto.verifyAndSubmit(pqcTrack, netlist);
         bytes32 fingerprint = d.pareto.verifyAndSubmit(track, netlist);
         d.pareto.listBlueprint(fingerprint, IP_PRICE, true);
+        bytes32 aesTrack = d.pareto.AES_TRACK();
+        bytes32 aesFingerprint = d.pareto.verifyAndSubmit(aesTrack, _referenceSbox(false));
+        d.pareto.listBlueprint(aesFingerprint, IP_PRICE, true);
         vm.stopPrank();
         assertNotEq(fingerprint, bytes32(0));
         assertEq(d.pareto.frontierOf(track).length, 1);
+        assertNotEq(aesFingerprint, fingerprint);
+        assertEq(d.pareto.frontierOf(aesTrack).length, 1);
+        assertTrue(d.pareto.usableBlueprint(aesFingerprint, author, 416));
         assertEq(sil.balanceOf(author), 0);
         assertEq(sil.balanceOf(address(d.pareto)), 0);
 

@@ -1,0 +1,78 @@
+name: SiliconZero infrastructure review
+on:
+  pull_request:
+    paths:
+      - 'contracts/**'
+      - 'ops/**'
+      - '.github/workflows/infra-review.yml'
+      - 'examples/package*.json'
+  push:
+    branches: [main]
+    paths:
+      - 'contracts/**'
+      - 'ops/**'
+      - '.github/workflows/infra-review.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  protocol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      ALLOW_CORE_V12_BROADCAST: 'false'
+      ALLOW_QUICKNET_BIND: 'false'
+      DEPLOYER_ADDRESS: '0xb83e1b50d38e1eb310e32e382a735371ff48b8aa'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.7.1
+      - name: Check recovery and relayer invariants
+        run: |
+          npm ci --prefix examples --ignore-scripts
+          node --test ops/infra.test.mjs
+      - name: Install contract dependencies
+        working-directory: contracts
+        run: forge install --no-git OpenZeppelin/openzeppelin-contracts@v5.0.2 foundry-rs/forge-std@v1.9.6
+      - name: Local suite and immutable registration tests
+        working-directory: contracts
+        run: forge test -vvv --threads 1
+      - name: Native Quicknet checks
+        working-directory: contracts
+        env:
+          FOUNDRY_PROFILE: xlayer196
+        run: |
+          set -eo pipefail
+          forge test -vvv --threads 1 --match-test 'testUnprivilegedUsersCanVerifyARealProofAndPinOnlyItsFixedAnchor|testAuthenticatesActualPublicSignatureAndRejectsReplayWhenBlsPrecompilesAvailable' | tee "$RUNNER_TEMP/bls.log"
+          grep -q '2 tests passed, 0 failed, 0 skipped' "$RUNNER_TEMP/bls.log"
+      - name: Pre-launch fork and exact transaction review
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: contracts
+        env:
+          FOUNDRY_PROFILE: xlayer196
+          ALLOW_MAINNET_DEPLOY: 'true'
+          # Deterministic 1952 fixture vectors from docs/SiliconZero-IRIS-XLayer-randomness-review.md.
+          XLAYER_AUDIT_WITNESS_7NM: '0x000000000000000000000000000000000000000000000000000000000079ba25'
+          XLAYER_AUDIT_WITNESS_2NM: '0x00000000000000000000000000000000000000000000000000000000040d15f8'
+        run: |
+          set -eo pipefail
+          check_fork () {
+            local expected="$1"
+            shift
+            forge test -vvv --threads 1 "$@" | tee "$RUNNER_TEMP/fork.log"
+            grep -Eq "${expected} tests? passed, 0 failed, 0 skipped" "$RUNNER_TEMP/fork.log"
+          }
+          check_fork 3 --match-contract '^XLayer196QuicknetRehearsalTest$' --fork-url xlayer_mainnet --fork-block-number 78057560
+          check_fork 2 --match-test 'testXLayer1952ConfirmedQuicknetFabricationAndIrisAudit|testFork1952SelfEnrollmentAndAuthenticRouterRequest' --fork-url xlayer_testnet --fork-block-number 48366166
+          check_fork 1 --match-contract '^XLayerPreLaunchRehearsalTest$' --fork-url xlayer_mainnet
+          forge script script/DeployXLayer.s.sol:DeployXLayer --rpc-url xlayer_mainnet --sender "$DEPLOYER_ADDRESS" -vvv
+          node ../ops/mainnet.mjs --candidate broadcast/DeployXLayer.s.sol/196/dry-run/run-latest.json
+          node ../ops/quicknet.mjs --health

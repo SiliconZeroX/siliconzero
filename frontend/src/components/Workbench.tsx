@@ -26,6 +26,7 @@ import { Navbar } from "./Navbar";
 import { PqcParetoChart } from "./PqcParetoChart";
 import { PqcSwarmView } from "./PqcSwarmView";
 import { QuickStartBar } from "./QuickStartBar";
+import { ProtocolMonitor } from "./ProtocolMonitor";
 import { SiteFooter } from "./SiteFooter";
 import { Test1QuickStartPanel } from "./Test1QuickStartPanel";
 import { ActivityRecords, SectionTitle, type PanelProps } from "./ui";
@@ -117,6 +118,7 @@ function XLayerWorkbench({ section, selectedBoardId }: { section: MainnetSection
         proof={proof} onWalletProof={showWalletProof} onVerifiedProof={showPublicProof}
         rewards={section === "overview" && <div id="live-rewards" className="proof-anchor"><LiveRewardsPanel wallet={wallet} /></div>} />
       </div>
+      {section === "overview" && liveDeploymentConfigured && <ProtocolMonitor snapshot={registry.snapshot} />}
       {section === "mpw" && <LiveMpwMarketView blockNumber={registry.snapshot?.blockNumber} genesisLive={registry.snapshot?.genesisState === "live"} />}
       {section === "eda" && <EdaBountyMarket />}
       {section !== "overview" && section !== "mpw" && section !== "eda" && <MainnetModule key={section} module={section}

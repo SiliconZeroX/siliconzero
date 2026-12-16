@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { ArrowRight, Binary, CircleCheck, ExternalLink, Search } from "lucide-react";
 import { useLocale } from "@/lib/locale";
 import { genesisHashrate } from "@/lib/protocolMath";
-import { evaluateTapeBeat, hexBytes, readTest1Netlist, TEST1_COLLECTION, type NetlistProof } from "@/lib/tapeNetlist";
+import { evaluateTapeBeat, hexBytes, NetlistProofError, readTest1Netlist, TEST1_COLLECTION, type NetlistProof } from "@/lib/tapeNetlist";
 import { SectionTitle, shortAddress, Stat } from "./ui";
 
 const patterns = [0x00, 0x55, 0xff] as const;
@@ -73,8 +73,12 @@ export function TapeNetlistProof({
     } catch (error) {
       if (controller.signal.aborted) return;
       const message = error instanceof Error ? error.message.split("\n")[0] : "";
-      if (/sha-256|hash mismatch/i.test(message)) {
-        setProblem(t("网表 SHA-256 核对失败。", message));
+      if (error instanceof NetlistProofError) {
+        setProblem({
+          rpc: t("X Layer 读取失败，请确认编号或稍后重试。", "X Layer read failed. Check the token ID or retry later."),
+          relay: t("暂时无法读取 TapeRelay 文件，请稍后重试。", "TapeRelay data is unavailable. Please retry later."),
+          commitment: t("网表 SHA-256 或文件长度与元数据不一致，已停止核验。", "Netlist SHA-256 or size mismatch. Verification stopped."),
+        }[error.code]);
       } else if (/fetch|timeout|network|HTTP/i.test(message)) {
         setProblem(t("暂时无法从 X Layer 或 TapeRelay 读取数据，请稍后重试。", message));
       } else {

@@ -73,6 +73,7 @@ contract DeployXLayerPublicTestnet is DeployXLayer {
             licenseBem: [uint256(46_600_000), uint256(93_200_000)]
         });
         deployment = _deploy(deployer, adapters, parameters);
+        _bindTestnetRegistry(deployment);
         vm.stopBroadcast();
 
         require(address(deployment.boards.collection()) == address(test1), "Expected isolated test collection");

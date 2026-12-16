@@ -2,55 +2,23 @@
 import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import {
-  bytesToHex, createPublicClient, decodeFunctionData, encodeAbiParameters, encodeFunctionData, hexToBytes, http,
-  keccak256, parseAbi, parseAbiParameters, stringToHex,
+  bytesToHex, decodeFunctionData, encodeAbiParameters, encodeFunctionData, hexToBytes,
+  keccak256, parseAbi, parseAbiParameters,
 } from "viem";
 import {
-  address, argumentsFor, bytes32, endpoint, loadPrivate, newSalt, print, requireLaterBlock, run, savePrivate,
+  address, argumentsFor, bytes32, loadPrivate, newSalt, print, requireLaterBlock, run, savePrivate,
   transaction, uint,
 } from "./common.mjs";
 
+import { parseTrack, checkNetlist, verifyOnMainnet, score } from "./eda-sdk.mjs";
+
 const format = "siliconzero-eda-preimage/1";
-const magic = "5441504e45540100";
-const tracks = {
-  "PoD-Mul4x6": { pins: 10, maxGates: 384, verifier: "0xC176Dc2cf303AEb7F44e1dD694d48E6aF35355Df" },
-  "PoD-AES-SBox": { pins: 8, maxGates: 768, verifier: "0xEbd5c1464a4ab6F48c44925112450C01a3fc4249" },
-};
-const router = "0x9AF92cc6253DE6FF6FdCd2a8b1050f5dC3E6c8f2";
-const routerAbi = parseAbi(["function verifiers(bytes32) view returns (address)"]);
-const verifierAbi = parseAbi([
-  "function verify(bytes32 track, bytes netlist) pure returns (bytes32 structuralHash, uint32 gates, uint32 depth, uint32 area)",
-]);
 const marketAbi = parseAbi([
   "function commitSolution(uint256 bountyId, bytes32 digest)",
   "function revealSolution(uint256 bountyId, bytes netlist, bytes32 salt, address payoutRecipient)",
 ]);
 const commitmentTypes = parseAbiParameters("uint256, address, uint256, address, bytes32, bytes32");
 
-function parseTrack(name) {
-  if (!Object.hasOwn(tracks, name)) throw new Error("Select PoD-Mul4x6 or PoD-AES-SBox.");
-  return { ...tracks[name], id: keccak256(stringToHex(name)) };
-}
-
-function checkNetlist(bytes, track) {
-  const { pins, maxGates } = track;
-  const gates = (bytes.length - 16) / 7;
-  if (!Number.isInteger(gates) || gates < pins || gates > maxGates ||
-      Buffer.from(bytes.subarray(0, 8)).toString("hex") !== magic) {
-    throw new Error("Invalid tapnet/1 header or gate count for this track.");
-  }
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (view.getUint32(8) !== pins || view.getUint32(12) !== pins) throw new Error("Wrong input or output width for this track.");
-  for (let gate = 0; gate < gates; gate++) {
-    const o = 16 + 7 * gate;
-    const a = (bytes[o + 1] << 16) | (bytes[o + 2] << 8) | bytes[o + 3];
-    const b = (bytes[o + 4] << 16) | (bytes[o + 5] << 8) | bytes[o + 6];
-    if (bytes[o] !== 0 || a >= pins + 2 + gate || b >= pins + 2 + gate) {
-      throw new Error(`Invalid NAND record at gate ${gate}.`);
-    }
-  }
-  return gates;
-}
 
 function fields(values) {
   const market = address(values.market, "market");
@@ -67,19 +35,6 @@ function generateCommit({ chainId, market, bountyId, solver }, netlistHash, salt
   return keccak256(encodeAbiParameters(commitmentTypes, [chainId, market, bountyId, solver, netlistHash, salt]));
 }
 
-async function verifyOnMainnet(rpc, track, netlist) {
-  const client = createPublicClient({ transport: http(endpoint(rpc, "--verify-rpc").href, { timeout: 10_000 }) });
-  if (await client.getChainId() !== 196) throw new Error("The published verifier addresses are on X Layer mainnet (196).");
-  const blockNumber = await client.getBlockNumber();
-  const verifier = await client.readContract({
-    address: router, abi: routerAbi, functionName: "verifiers", args: [track.id], blockNumber,
-  });
-  if (verifier.toLowerCase() !== track.verifier.toLowerCase()) throw new Error("The mainnet router is not using the expected verifier.");
-  const [structuralHash, gates, depth, area] = await client.readContract({
-    address: verifier, abi: verifierAbi, functionName: "verify", args: [track.id, netlist], blockNumber,
-  });
-  return { blockNumber, structuralHash, gates, depth, area };
-}
 
 async function selfTest() {
   const target = fields({ chainId: "1952", market: "0x0000000000000000000000000000000000000001",
@@ -131,10 +86,9 @@ async function main() {
     requireLaterBlock(values);
     const saved = await loadPrivate(values.in, format);
     const target = fields(saved);
-    const track = parseTrack(saved.track);
     const netlist = saved.netlist;
     if (!/^0x(?:[0-9a-f]{2})+$/i.test(netlist ?? "")) throw new Error("The preimage contains invalid netlist bytes.");
-    checkNetlist(hexToBytes(netlist), track);
+    score(saved.track, hexToBytes(netlist));
     const salt = bytes32(saved.salt, "salt");
     if (generateCommit(target, keccak256(netlist), salt) !== saved.commitment) throw new Error("Preimage does not match its commitment.");
     print({
@@ -152,7 +106,7 @@ async function main() {
   if (!values.netlist) throw new Error("Supply a binary tapnet/1 file via --netlist.");
   if ((await stat(values.netlist)).size > 16 + 7 * track.maxGates) throw new Error("Netlist file exceeds the track's byte limit.");
   const bytes = await readFile(values.netlist);
-  const gates = checkNetlist(bytes, track);
+  const { gates } = score(values.track, bytes);
   const netlist = bytesToHex(bytes);
   const verified = values["verify-rpc"] ? await verifyOnMainnet(values["verify-rpc"], track, netlist) : undefined;
   const salt = newSalt();

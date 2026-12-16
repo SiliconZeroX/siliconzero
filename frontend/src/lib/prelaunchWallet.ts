@@ -10,7 +10,11 @@ export type WalletProvider = Pick<EIP1193Provider, "request"> & Partial<Pick<EIP
   isOKExWallet?: boolean;
 };
 export type WalletConnection = { provider: WalletProvider; account: Address; chainId: number | null; kind: WalletKind };
-export type RegistryAction = { type: "stake"; tokenId: bigint } | { type: "mpw"; tokenId: bigint; open: boolean; feeBps: number };
+export type RegistryAction =
+  | { type: "stake"; tokenId: bigint }
+  | { type: "mpw"; tokenId: bigint; open: boolean; feeBps: number }
+  | { type: "unregister"; tokenId: bigint; version: number }
+  | { type: "sync"; tokenId: bigint; version: number; owner: Address };
 
 type InjectedWindow = Window & {
   okxwallet?: WalletProvider & { ethereum?: WalletProvider };
@@ -97,7 +101,13 @@ export async function sendRegistryAction(action: RegistryAction, connection: Wal
   await assertSigningSession(connection, current);
   const snapshot = await readLiveSnapshot();
   const token = await readLiveToken(action.tokenId, snapshot.blockNumber);
-  if (!isAddressEqual(token.owner, connection.account)) throw new LiveRegistryError("The wallet must still own this Test1 before signing.");
+  if (action.type !== "sync" && !isAddressEqual(token.owner, connection.account)) throw new LiveRegistryError("The wallet must still own this Test1 before signing.");
+  if (action.type === "sync" && (!token.stale || token.version !== action.version || !isAddressEqual(token.owner, action.owner))) {
+    throw new LiveRegistryError("Outdated registration changed. Recheck before synchronizing.");
+  }
+  if (action.type === "unregister" && (!token.active || action.version !== token.version)) {
+    throw new LiveRegistryError("This registration has changed. Recheck your assets.");
+  }
   if (action.type === "stake" && token.active) throw new LiveRegistryError("This Test1 is already registered by the current holder.");
   if (action.type === "mpw" && (!token.active || !Number.isInteger(action.feeBps) || action.feeBps < 1_000 || action.feeBps > 1_500)) {
     throw new LiveRegistryError("MPW configuration requires an active Test1 and a whole fee from 1000 to 1500 bps.");
@@ -112,6 +122,17 @@ export async function sendRegistryAction(action: RegistryAction, connection: Wal
   };
   if (action.type === "stake") {
     const { request } = await client.simulateContract({ ...contract, functionName: "softStake", args: [action.tokenId] });
+    await confirmSession();
+    return signer.writeContract({ ...request, chain: xLayer });
+  }
+  if (action.type === "sync") {
+    const { request, result } = await client.simulateContract({ ...contract, functionName: "syncBoard", args: [action.tokenId] });
+    if (!result) throw new LiveRegistryError("The registration is already synchronized.");
+    await confirmSession();
+    return signer.writeContract({ ...request, chain: xLayer });
+  }
+  if (action.type === "unregister") {
+    const { request } = await client.simulateContract({ ...contract, functionName: "unregister", args: [action.tokenId] });
     await confirmSession();
     return signer.writeContract({ ...request, chain: xLayer });
   }

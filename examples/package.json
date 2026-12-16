@@ -6,7 +6,7 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "test": "node fetch-drand-quicknet.mjs --self-test && node iris-witness-solver.mjs --self-test && node eda-bounty-submitter.mjs --self-test"
+    "test": "node fetch-drand-quicknet.mjs --self-test && node iris-witness-solver.mjs --self-test && node eda-bounty-submitter.mjs --self-test && node --test eda-lab.test.mjs && node ../challenges/build.mjs"
   },
   "dependencies": {
     "viem": "2.49.3"
