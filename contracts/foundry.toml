@@ -15,6 +15,26 @@ fs_permissions = [
     { access = "read", path = "./lib/testnet-dex/node_modules/@uniswap/v2-periphery/build/UniswapV2Router02.json" },
 ]
 
+# Match the deployed X Layer phase 1 compiler metadata and separate EVM execution rules.
+[profile.xlayer196]
+out = "out/xlayer196"
+cache_path = "cache/xlayer196"
+solc_version = "0.8.24"
+evm_version = "cancun"
+hardfork = "prague"
+optimizer = true
+optimizer_runs = 200
+via_ir = true
+bytecode_hash = "ipfs"
+cbor_metadata = true
+use_literal_content = false
+auto_detect_remappings = false
+remappings = [
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+    "forge-std/=lib/forge-std/src/",
+    "openzeppelin-contracts/=lib/openzeppelin-contracts/",
+]
+
 [fuzz]
 runs = 256
 
