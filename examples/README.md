@@ -14,6 +14,22 @@ The tools only read public data and generate unsigned calldata. Stage 1 verifica
 
 脚本仅读取公开数据并生成未签名 calldata。X Layer 主网（196）已上线第一阶段验证基础设施，流片与悬赏市场待后续发布。交易演练请使用自己的本地分叉或测试部署。
 
+### EDA lab and agents · 电路实验室与智能体
+
+Run these examples in `examples/` with Node 24. For batch runs, import `score`, `optimize` and `verify` from [eda-sdk.mjs](eda-sdk.mjs). Both local functions accept a track name and binary `Uint8Array`. The SDK shares the layout estimator with the frontend and evaluates both truth tables independently. Keep the repository structure intact.
+
+在 `examples/` 目录使用 Node 24。批量计算可从 [eda-sdk.mjs](eda-sdk.mjs) 导入 `score` 和 `optimize`，传入赛道名称及二进制 `Uint8Array`。SDK 与前端共用布线估算函数，独立核验两条赛道的真值表，使用时保留仓库目录结构。
+
+```sh
+node eda-lab.mjs score --track PoD-Mul4x6 --netlist fixtures/mul4x6.tapnet
+node eda-lab.mjs synthesize --out balanced.tapnet
+node eda-lab.mjs optimize --track PoD-AES-SBox --netlist fixtures/aes-sbox.tapnet --out optimized.tapnet
+```
+
+Only `verify` and the explicit `score --verify-rpc URL` option send the design to a remote RPC. Compare structural hash, gate count, depth and area with the registered verifier at one X Layer block. Never upload a private or unrevealed solution. See [Challenge 001](../challenges/README.md) for the public entry format and ranking rules.
+
+实验室仅在调用 `verify` 或明确传入 `score --verify-rpc URL` 时将网表发送给远程 RPC，按同一区块对比已注册验证器的结构哈希、门数、深度和面积分。私有电路及未揭示的解答请留在本机。投稿和排名规则见[挑战 001](../challenges/README.md)。
+
 ### 1. drand Quicknet public proof · 公共信标凭证
 
 ```sh
