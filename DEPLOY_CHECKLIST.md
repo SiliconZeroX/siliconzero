@@ -1,75 +1,49 @@
 # SiliconZero · 5 分钟主网上线操作手册
 
-以下 Forge 命令在仓库 `contracts/` 目录执行。准备一个有 X Layer 主网 OKB 的部署账户。全协议所需适配器和参数见下方的部署输入。
+以下 Forge 命令在仓库 `contracts/` 目录执行。当前主网（Chain ID `196`）已开放独立 Test1 预激活，阶段 1 的五个基础设施合约和两个验证赛道也已上链。地址以 [README 的主网部署清单](README.md#x-layer-mainnet-chain-id-196-deployments) 为准。
 
-v1.2 主网脚本使用 `DEPLOY_XLAYER_ADAPTERS=true` 装配固定的 TapeSwarm、Orand、Mul4×6 和 AES S-Box 验证器、Uniswap V2 执行器及独立 EDA 悬赏市场。见 [上线参数与只读预演命令](docs/XLAYER_PRELAUNCH_PARAMETERS.md)。测试网可传入已核验的独立适配器，并用 `DEPLOY_EDA_BOUNTY=true` 接入同构建配置的验证路由。
+## ① Step 1 · 只读预演核心合约
 
-当前主网阶段 1 使用 `DeployMainnetInfra.s.sol`，范围为 5 个独立基础设施合约及两笔赛道注册。X Layer 1952 公测使用 `DeployXLayerPublicTestnet.s.sol`。执行命令、验收结果和限制见 [Quicknet 与分阶段部署验收](docs/SiliconZero-Quicknet-Deployment-Review.md)。
-
-## 先开放独立预激活
-
-现网已部署独立 Registry。生产构建和后续全协议部署应沿用 [README 中已确认的地址及部署区块](README.md#x-layer-mainnet-chain-id-196-deployments)。以下命令用于重新准备独立环境时的部署流程。
-
-将 `PRELAUNCH_DEPLOYER_ADDRESS` 填成 Foundry keystore 账户的公开地址。该账户也是日后将奖励池绑定到 Registry 的管理员。
-
-```powershell
-cast wallet import siliconzero-deployer --interactive
-$env:PRELAUNCH_DEPLOYER_ADDRESS = '<部署账户的公开地址>'
-$env:ALLOW_MAINNET_PRELAUNCH_DEPLOY = 'true'
-forge script script/DeployPreLaunchRegistry.s.sol:DeployPreLaunchRegistry --rpc-url xlayer_mainnet --sender $env:PRELAUNCH_DEPLOYER_ADDRESS -vvv
-```
-
-预演核对后，在获授权时广播同一个脚本。再用成功交易确认的 Registry 地址执行只读输出，取得实际部署区块。
-
-```powershell
-forge script script/DeployPreLaunchRegistry.s.sol:DeployPreLaunchRegistry --rpc-url xlayer_mainnet --sender $env:PRELAUNCH_DEPLOYER_ADDRESS --account siliconzero-deployer --broadcast -vvv
-if ($LASTEXITCODE -ne 0) { throw '预激活部署未完成' }
-$run = Get-Content -Raw 'broadcast/DeployPreLaunchRegistry.s.sol/196/run-latest.json' | ConvertFrom-Json
-$create = @($run.transactions | Where-Object { $_.transactionType -eq 'CREATE' -and $_.contractName -eq 'TCT1MotherboardRegistry' })
-if ($create.Count -ne 1) { throw '找不到唯一的 Registry 创建交易' }
-$receipt = @($run.receipts | Where-Object { $_.transactionHash -eq $create[0].hash -and $_.status -eq '0x1' })
-if ($receipt.Count -ne 1 -or $receipt[0].contractAddress -ne $create[0].contractAddress) { throw 'Registry 创建回执尚未确认' }
-$registry = $receipt[0].contractAddress
-forge script script/DeployPreLaunchRegistry.s.sol:DeployPreLaunchRegistry --sig 'report(address)' $registry --rpc-url xlayer_mainnet -vvv
-Remove-Item Env:ALLOW_MAINNET_PRELAUNCH_DEPLOY
-```
-
-将 `report` 输出的 `NEXT_PUBLIC_REGISTRY_ADDRESS` 和 `NEXT_PUBLIC_REGISTRY_DEPLOYMENT_BLOCK` 填入前端生产配置并重建。此时保留 `NEXT_PUBLIC_GENESIS_VAULT_ADDRESS` 为空，`NEXT_PUBLIC_GENESIS_TIMESTAMP=0`。
-
-## ① 部署主网合约，保持 Pre-Launch
-
-用 Foundry 的本地 keystore 导入部署账户，并将 `DEPLOYER_ADDRESS` 填成它的公开地址。
+用已部署 Registry 管理员的公开地址运行 `DeployXLayer.s.sol`。脚本复用原 Registry、Test1、中立评分器、Mul4×6 和 AES S-Box 验证器、赛道路由、TapeSwarm BEM 资格适配器及公开 Quicknet 随机源。生产前端继续沿用已确认的 Registry 地址 `0x21f89cF1622a10E4795D689E81109B558118c09B` 与部署区块 `77843145`。
 
 | 部署输入 | 用途 |
 | --- | --- |
-| `EXISTING_REGISTRY_ADDRESS` | 主网脚本固定复用已验证的 Registry。填写时须与固定地址一致，部署账户须为原管理员。 |
-| `NETLIST_SCORE_ADDRESS` | 在测试网新建 Registry 时使用。主网复用原不可变中立评分器。 |
-| `BEM_ADDRESS` | X Layer BEM 已固定为 `0x60e62efa9405d6873c5deabd4e6cc91c25363952`，精度 8 位。 |
-| `DEPLOY_XLAYER_ADAPTERS` | 主网预演设为 `true`，装配固定验证器、外部适配器和 EDA 悬赏市场。 |
-| `TAPE_SWARM_ADDRESS` | 可选 TapeSwarm 适配器地址。 |
-| `STARTER_OKB_WEI`、`STARTER_BEM_UNITS` | 入门包价格，使用各资产最小单位。 |
-| `LICENSE_7NM_OKB_WEI`、`LICENSE_2NM_OKB_WEI`、`LICENSE_7NM_BEM_UNITS`、`LICENSE_2NM_BEM_UNITS` | 黑盒许可价格，2nm 价格须高于 7nm。 |
+| `DEPLOYER_ADDRESS` | 已部署 Registry 的管理员公开地址。 |
+| Registry 与评分器 | 脚本固定复用已验证的 Registry 和其不可变中立评分器。 |
+| 阶段 1 基础设施 | 脚本固定复用已上链的两个验证器和路由、BEM 资格适配器与 Quicknet。 |
+| BEM 与费率 | X Layer BEM 固定为 `0x60e62efa9405d6873c5deabd4e6cc91c25363952`，精度 8 位。主网起始材料包及黑盒许可费率见[参数确认单](docs/XLAYER_PRELAUNCH_PARAMETERS.md#固定制程与主网费率)。 |
 
 v1 固定开放 180nm、130nm、55nm 和 25nm。7nm 和 2nm 始终使用黑盒许可及 IRIS 审计规则。
 
 使用测试网（Chain ID `1952`）时另设 `TCT1_ADDRESS`。主网使用代码中固定的 TapeCode-Test1 合约。
 
-使用参数确认单中的只读预演，保留 `ALLOW_CORE_V12_BROADCAST=false`。模拟连线时核对 Registry 的 Test1 为 `0x0e91460d6823c711643e650a9a4c0cc21de41614`、Genesis 时间为 `0` 且 `genesisLocked=false`。[X Layer 主网配置](https://web3.okx.com/onchainos/dev-docs/xlayer/developer/build-on-xlayer/network-information)
+在 PowerShell 中执行以下只读预演。完整核对项见 [参数确认单](docs/XLAYER_PRELAUNCH_PARAMETERS.md#step-1-主网核心合约只读预演)。
 
-已开放独立预激活时，运行全协议预演和部署前先将 `EXISTING_REGISTRY_ADDRESS` 设为该 Registry，`DEPLOYER_ADDRESS` 使用同一管理员。前端保留原 Registry 地址与部署区块。
+```powershell
+$env:FOUNDRY_PROFILE = 'xlayer196'
+$env:DEPLOYER_ADDRESS = '0xB83e1B50D38e1eB310e32e382a735371fF48b8aA'
+$env:ALLOW_MAINNET_DEPLOY = 'true'
+$env:ALLOW_CORE_V12_BROADCAST = 'false'
+$env:ALLOW_QUICKNET_BIND = 'false'
+forge script script/DeployXLayer.s.sol:DeployXLayer --rpc-url xlayer_mainnet --sender $env:DEPLOYER_ADDRESS -vvv
+npm ci --prefix ../examples --ignore-scripts
+node ../ops/mainnet.mjs --candidate broadcast/DeployXLayer.s.sol/196/dry-run/run-latest.json
+```
 
-主网依赖和测试范围见 [X Layer 预激活部署预演](docs/XLAYER_PRELAUNCH_REHEARSAL.md)。真实地址配置的预演和使用测试适配器的主网分叉演练分别记录。
+预演在分叉内把 Quicknet 接入候选流片合约与 IRIS。Registry 的 `arena`、`miningPool`、`dividendPool` 与 `externalDividendPool` 保持零地址，模拟 Genesis 的 `genesisStartTime` 为 `0`、`genesisLocked` 为 `false`。主网链上的 Quicknet `fab` 与 `arena` 在预演前后均保持零地址。
+
+**后续接线。** 经批准执行核心部署时，逐笔核对 Quicknet 的 `bindFab` 与 `bindArena`。两次绑定不可撤销。先按[运维复核流程](ops/README.md)核对签署对象与中断位置。核心部署实际回执确认后，另行审阅与签署现有 Registry 的一次性 `setArena` 与 `setRewardPools`。创世公示与排程按第④步另行执行。测试网公测与历史阶段 1 预演见 [Quicknet 与分阶段部署验收](docs/SiliconZero-Quicknet-Deployment-Review.md)。
 
 ## ② 把公开变量填入 Vercel
 
-项目的 Root Directory 选 `frontend`。在 **Settings → Environment Variables → Production** 导入实际广播输出的 `.env.production` 格式变量，然后部署。用于本地构建的副本可保存为 `frontend/.env.production`。
+绿云本地构建使用 `frontend/.env.production`。如选择 Vercel，Root Directory 选 `frontend`，在 Production 导入核验后的公开变量。Step 1 先沿用主网预激活配置，清除旧的核心地址环境变量。仅允许使用下表中的预激活字段与已核验赛道、时间戳。所有 `CANDIDATE_` 字段仅用于核对回执。完整配置需另行确认绑定、运行 `ops/mainnet.mjs --bound` 复核并执行 `checkBindings()` 后导入。严禁将预演地址当作正式地址。
 
 | 用途 | 变量 |
 | --- | --- |
 | 主网预激活必填 | `NEXT_PUBLIC_REGISTRY_ADDRESS` |
-| 全协议部署后填写 | `NEXT_PUBLIC_GENESIS_VAULT_ADDRESS` |
+| 核心与 Registry 完整绑定后填写 | `NEXT_PUBLIC_GENESIS_VAULT_ADDRESS` |
 | 部署地址清单 | `NEXT_PUBLIC_TCT1_ADDRESS`、`NEXT_PUBLIC_MATERIALS_ADDRESS`、`NEXT_PUBLIC_MINING_POOL_ADDRESS`、`NEXT_PUBLIC_TCT1_DIVIDEND_POOL_ADDRESS`、`NEXT_PUBLIC_FAB_ENGINE_ADDRESS`、`NEXT_PUBLIC_IRIS_ARENA_ADDRESS`、`NEXT_PUBLIC_PARETO_ADDRESS`、`NEXT_PUBLIC_POL_VAULT_ADDRESS`、`NEXT_PUBLIC_SIL_ADDRESS`、`NEXT_PUBLIC_BEM_ADDRESS` |
-| 已验证 PoD 赛道 | `NEXT_PUBLIC_MUL_VERIFIER_ADDRESS`、`NEXT_PUBLIC_MUL_VERIFIER_CODE_HASH`，取正式回执与浏览器核验后的实际链上代码哈希 |
+| 已验证 PoD 赛道 | `NEXT_PUBLIC_MUL_VERIFIER_ADDRESS`、`NEXT_PUBLIC_MUL_VERIFIER_CODE_HASH`、`NEXT_PUBLIC_AES_SBOX_VERIFIER_ADDRESS`、`NEXT_PUBLIC_AES_SBOX_VERIFIER_CODE_HASH`，取实际链上代码哈希 |
 | 开挖横幅 | `NEXT_PUBLIC_GENESIS_TIMESTAMP=0`，开挖日期确定并链上锁定后改用已确认的 UTC 秒数 |
 | 母板事件索引，可选 | `NEXT_PUBLIC_REGISTRY_DEPLOYMENT_BLOCK`，填写 Registry 创建交易的实际十进制区块号 |
 
@@ -89,13 +63,21 @@ v1 固定开放 180nm、130nm、55nm 和 25nm。7nm 和 2nm 始终使用黑盒�
 
 ## ④ 日期确定后，锁定开挖时间
 
-待 Registry 记录达到 1,000 张后，由①的部署账户用 `announce()` 公示未来的 UTC Unix 秒级时间戳。公示满 48 小时、记录数仍达标且时间尚未到达时，再用 `run()` 锁定同一时间。修改公示会重计 48 小时。以下命令只读预演，实际公示与排程分别等确认。
+待 Registry 记录达到 1,000 张、有效持有数与记录总数一致后，由①的部署账户用 `announce()` 公示未来的 UTC Unix 秒级时间戳。公示满 48 小时、持有情况重新核实且时间尚未到达时，再用 `run()` 锁定同一时间。修改公示会重计 48 小时。以下命令只读预演，实际公示与排程分别等确认。两次复核都要用各自的新快照，链上本身仍按登记数判断。脚本加严的条件只约束本流程。
 
 ```powershell
 $env:GENESIS_VAULT_ADDRESS = '<NEXT_PUBLIC_GENESIS_VAULT_ADDRESS 的值>'
 $env:GENESIS_TIMESTAMP = '<已确认的未来 UTC Unix 秒数>'
+function Get-SiliconZeroLaunchSnapshot {
+    $snapshot = node ../ops/mainnet.mjs --snapshot | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or !$snapshot.clean) { throw 'Registry 尚未达标、存在转手待同步或 RPC 失败' }
+    return $snapshot.GENESIS_ACTIVE_BITMAP
+}
+forge script script/ActivateGenesis.s.sol:ActivateGenesis --sig 'checkBindings()' --rpc-url xlayer_mainnet --sender $env:DEPLOYER_ADDRESS -vvv
+$env:GENESIS_ACTIVE_BITMAP = Get-SiliconZeroLaunchSnapshot
 forge script script/ActivateGenesis.s.sol:ActivateGenesis --sig 'announce()' --rpc-url xlayer_mainnet --sender $env:DEPLOYER_ADDRESS -vvv
 # 第二次演练须等真正的链上公示满 48 小时。
+$env:GENESIS_ACTIVE_BITMAP = Get-SiliconZeroLaunchSnapshot
 forge script script/ActivateGenesis.s.sol:ActivateGenesis --rpc-url xlayer_mainnet --sender $env:DEPLOYER_ADDRESS -vvv
 cast call $env:GENESIS_VAULT_ADDRESS 'genesisStartTime()(uint256)' --rpc-url xlayer_mainnet
 cast call $env:GENESIS_VAULT_ADDRESS 'genesisLocked()(bool)' --rpc-url xlayer_mainnet
