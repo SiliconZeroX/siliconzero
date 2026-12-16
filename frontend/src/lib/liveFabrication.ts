@@ -7,6 +7,8 @@ import { miningConnectionsAbi, test1RegistryAbi } from "./abis";
 import { readLiveSnapshot, requireLiveDeployment } from "./prelaunchClient";
 import { type WalletConnection, walletAccount, walletChainId } from "./prelaunchWallet";
 
+import { chipExitTerms, creditSplit, exitMethods, type ExitKind } from "./exitTerms";
+
 const fabSetting = process.env.NEXT_PUBLIC_FAB_ENGINE_ADDRESS?.trim();
 const materialsSetting = process.env.NEXT_PUBLIC_MATERIALS_ADDRESS?.trim();
 const silSetting = process.env.NEXT_PUBLIC_SIL_ADDRESS?.trim();
@@ -52,6 +54,14 @@ const fabricationAbi = parseAbi([
   "function usedSlots(uint256 motherboard) view returns (uint256)",
   "function requestFabrication((uint32 gates, uint8 node, bool calibrated, bool mounted, bool payBem, uint256 motherboard, uint256 credit, bytes32 blueprint) order, uint256 maxSil) payable returns (uint256 chipId)",
   "function getChip(uint256 chipId) view returns ((address owner, address landlord, address probeRecipient, uint64 startedAt, uint64 withdrawAt, uint64 auditLockUntil, uint64 probeStart, uint64 probeUntil, uint32 gates, uint32 motherboardVersion, uint16 rentBps, uint16 yieldBps, uint8 node, uint8 status, bool calibrated, bool mounted, bool blackbox, bool payBem, uint256 motherboard, uint256 externalFee, uint256 paidSil, uint256 creditUsed, uint256 lockedSil, bytes32 blueprint, bytes32 trojanSeed, uint64 shieldUntil))",
+  "function reforgeCredit(address) view returns (uint256)",
+  "function nativeFeeRefunds(address) view returns (uint256)",
+  "function claimNativeFeeRefund(address recipient)",
+  "function meltForReforge(uint256 chipId)",
+  "function requestWithdrawMelt(uint256 chipId)",
+  "function claimWithdrawMelt(uint256 chipId)",
+  "function instantWithdrawMelt(uint256 chipId)",
+  "event Melted(uint256 indexed chipId, uint8 exitType, uint256 returnedSil)",
   "function resolveFabrication(uint256 chipId) returns (bool)",
   "function cancelUnfulfilled(uint256 chipId)",
   "function chargeMetalShield(uint256 chipId)",
@@ -68,8 +78,9 @@ const blueprintAbi = parseAbi([
 const materialsIds = [1n, 2n, 3n] as const;
 type MaterialId = (typeof materialsIds)[number];
 
-export type FabricationDraft = { gates: number; node: number; calibrated: boolean; boardId?: bigint; payBem: boolean; blueprint?: Hex };
+export type FabricationDraft = { useCredit?: boolean; gates: number; node: number; calibrated: boolean; boardId?: bigint; payBem: boolean; blueprint?: Hex };
 type WalletQuote = {
+  creditBalance: bigint;
   silBalance: bigint;
   bemBalance: bigint;
   okbBalance: bigint;
@@ -89,6 +100,8 @@ export type LiveFabricationQuote = {
   blackbox: boolean;
   payBem: boolean;
   totalSil: bigint;
+  credit: bigint;
+  due: bigint;
   externalFee: bigint;
   board?: BoardQuote;
   boardEligible: boolean;
@@ -101,9 +114,10 @@ export type LiveFabricationAction =
   | { kind: "approveFabSil" | "approveFabBem" | "request" }
   | { kind: "approveMaterial" | "buyMaterial"; id: MaterialId };
 
-export type LiveChipAction = { kind: "resolve" | "cancel" | "shield"; chipId: bigint };
+export type LiveChipAction = { kind: "resolve" | "cancel" | "shield" | ExitKind; chipId: bigint };
 export type LiveFabricationChip = {
   id: bigint; engine: Address; blockNumber: bigint; status: number; owner: Address; own: boolean; node: number; gates: number;
+  lockedSil: bigint; withdrawAt: bigint; auditLockUntil: bigint; exits: ReturnType<typeof chipExitTerms>;
   blackbox: boolean; cancelAt: bigint; shieldUntil: bigint; shieldStock?: bigint; canResolve: boolean; canCancel: boolean; canShield: boolean;
 };
 
@@ -221,14 +235,15 @@ export async function readLiveFabricationQuote(draft: FabricationDraft, account?
   const [externalFee, wallet, blueprint] = await Promise.all([
     hasExternalFee ? client.readContract({ ...fabContract, functionName: "quoteExternalFee", args: [draft.node, blackbox, rented, payBem] }) : 0n,
     account && Promise.all([
+      client.readContract({ ...fabContract, functionName: "reforgeCredit", args: [account] }),
       client.readContract({ ...token(sil), functionName: "balanceOf", args: [account] }),
       payBem ? client.readContract({ ...token(bem), functionName: "balanceOf", args: [account] }) : 0n,
       client.getBalance({ address: account, blockNumber }),
       client.readContract({ ...token(sil), functionName: "allowance", args: [account, fab] }),
       payBem ? client.readContract({ ...token(bem), functionName: "allowance", args: [account, fab] }) : 0n,
       client.readContract({ ...token(sil), functionName: "allowance", args: [account, materials] }),
-    ]).then(([silBalance, bemBalance, okbBalance, fabSilAllowance, fabBemAllowance, materialsAllowance]) =>
-      ({ silBalance, bemBalance, okbBalance, fabSilAllowance, fabBemAllowance, materialsAllowance })),
+    ]).then(([creditBalance, silBalance, bemBalance, okbBalance, fabSilAllowance, fabBemAllowance, materialsAllowance]) =>
+      ({ creditBalance, silBalance, bemBalance, okbBalance, fabSilAllowance, fabBemAllowance, materialsAllowance })),
     fingerprint && Promise.all([
       client.readContract({ ...pareto, functionName: "usableBlueprint", args: [fingerprint, account ?? zeroAddress, draft.gates] }),
       client.readContract({ ...pareto, functionName: "superseded", args: [fingerprint] }),
@@ -237,7 +252,7 @@ export async function readLiveFabricationQuote(draft: FabricationDraft, account?
 
   const requirements = [BigInt(Math.ceil(draft.gates / 16)), masks, draft.calibrated ? 1n : 0n];
   return {
-    ...context, totalSil, blackbox, payBem, externalFee,
+    ...context, totalSil, ...creditSplit(totalSil, wallet?.creditBalance ?? 0n, Boolean(draft.useCredit)), blackbox, payBem, externalFee,
     board, boardEligible, wallet, blueprint,
     materialsRows: materialsIds.map((id, i) => ({ id, required: requirements[i], owned: inventory?.[i] ?? null, price: materialPrices[i] })),
   };
@@ -247,7 +262,7 @@ export function fabricationAvailable(quote: LiveFabricationQuote) {
   const wallet = quote.wallet;
   if (!quote.genesisLive || !wallet || !quote.boardEligible
     || (quote.blueprint && (!quote.blueprint.usable || quote.blueprint.superseded))
-    || wallet.silBalance < quote.totalSil || quote.materialsRows.some((row) => (row.owned ?? 0n) < row.required)) return false;
+    || wallet.silBalance < quote.due || quote.materialsRows.some((row) => (row.owned ?? 0n) < row.required)) return false;
   return (quote.payBem ? wallet.bemBalance : wallet.okbBalance) >= quote.externalFee;
 }
 
@@ -264,7 +279,7 @@ async function verifyWallet(connection: WalletConnection, current: () => WalletC
 
 function matchingTerms(before: LiveFabricationQuote, after: LiveFabricationQuote) {
   return before.fab === after.fab && before.materials === after.materials && before.sil === after.sil && before.bem === after.bem
-    && before.totalSil === after.totalSil && before.externalFee === after.externalFee && before.payBem === after.payBem
+    && before.totalSil === after.totalSil && before.credit === after.credit && before.externalFee === after.externalFee && before.payBem === after.payBem
     && before.blackbox === after.blackbox && before.board?.id === after.board?.id && before.board?.holder === after.board?.holder
     && before.board?.yieldBps === after.board?.yieldBps && before.board?.feeBps === after.board?.feeBps
     && before.blueprint?.fingerprint === after.blueprint?.fingerprint && before.blueprint?.usable === after.blueprint?.usable
@@ -313,12 +328,12 @@ export async function sendLiveFabricationAction(
 
   if (!fabricationAvailable(fresh)) throw new LiveFabricationError("terms");
   if (action.kind === "request") {
-    if (balances.fabSilAllowance < fresh.totalSil || (fresh.payBem && balances.fabBemAllowance < fresh.externalFee)) {
+    if (balances.fabSilAllowance < fresh.due || (fresh.payBem && balances.fabBemAllowance < fresh.externalFee)) {
       throw new LiveFabricationError("terms");
     }
     const order = {
       gates: draft.gates, node: draft.node, calibrated: draft.calibrated, mounted: draft.boardId !== undefined,
-      payBem: fresh.payBem, motherboard: draft.boardId ?? 0n, credit: 0n, blueprint: fresh.blueprint?.fingerprint ?? zeroHash,
+      payBem: fresh.payBem, motherboard: draft.boardId ?? 0n, credit: fresh.credit, blueprint: fresh.blueprint?.fingerprint ?? zeroHash,
     };
     const { request } = await client.simulateContract({
       address: fresh.fab, abi: fabricationAbi, account, functionName: "requestFabrication",
@@ -329,7 +344,7 @@ export async function sendLiveFabricationAction(
   }
 
   const payBem = action.kind === "approveFabBem";
-  const amount = payBem ? fresh.externalFee : fresh.totalSil;
+  const amount = payBem ? fresh.externalFee : fresh.due;
   if (payBem ? !fresh.payBem || amount <= balances.fabBemAllowance : amount <= balances.fabSilAllowance) {
     throw new LiveFabricationError("terms");
   }
@@ -346,7 +361,7 @@ export function confirmedFabricationId(receipt: TransactionReceipt, engine: Addr
     .find((event) => isAddressEqual(event.address, engine) && isAddressEqual(event.args.owner, account))?.args.chipId;
 }
 
-const chipActions = { resolve: "resolveFabrication", cancel: "cancelUnfulfilled", shield: "chargeMetalShield" } as const;
+const chipActions = { ...exitMethods, resolve: "resolveFabrication", cancel: "cancelUnfulfilled", shield: "chargeMetalShield" } as const;
 const uint256Limit = 1n << 256n;
 
 export function parseFabricationChipId(value: string) {
@@ -359,13 +374,15 @@ export function parseFabricationChipId(value: string) {
 
 export async function readLiveFabricationChip(id: bigint, account?: Address): Promise<LiveFabricationChip | null> {
   if (id <= 0n || id >= uint256Limit) throw new LiveFabricationError("invalid");
-  const { fab: engine, materials, blockNumber } = await readFabricationContext();
+  const { fab: engine, materials, blockNumber, genesisLive } = await readFabricationContext();
   const fab = { address: engine, abi: fabricationAbi, blockNumber, args: [id] } as const;
-  const row = await client.readContract({ ...fab, functionName: "getChip" });
+  const [row, block] = await Promise.all([
+    client.readContract({ ...fab, functionName: "getChip" }), client.getBlock({ blockNumber }),
+  ]);
   if (row.status === 0 || isAddressEqual(row.owner, zeroAddress)) return null;
   const own = Boolean(account && isAddressEqual(account, row.owner));
   const cancelAt = row.status === 1 && (row.blackbox || row.yieldBps !== 10_000) ? row.startedAt + 86_400n : 0n;
-  const shieldEligible = row.status === 2 && row.blackbox && own;
+  const shieldEligible = genesisLive && row.status === 2 && row.blackbox && own;
   const simulate = async (kind: LiveChipAction["kind"]) => {
     try {
       await client.simulateContract({ ...fab, functionName: chipActions[kind], account });
@@ -375,8 +392,8 @@ export async function readLiveFabricationChip(id: bigint, account?: Address): Pr
     }
   };
   const [canResolve, canCancel, shieldStock] = await Promise.all([
-    own && row.status === 1 && simulate("resolve"),
-    own && cancelAt > 0n && simulate("cancel"),
+    genesisLive && own && row.status === 1 && simulate("resolve"),
+    genesisLive && own && cancelAt > 0n && simulate("cancel"),
     shieldEligible && account ? client.readContract({
       address: materials, abi: materialsAbi, blockNumber, functionName: "balanceOf", args: [account, 6n],
     }) : undefined,
@@ -384,6 +401,8 @@ export async function readLiveFabricationChip(id: bigint, account?: Address): Pr
   const canShield = shieldStock !== undefined && shieldStock > 0n && await simulate("shield");
   return {
     id, engine, blockNumber, status: row.status, owner: row.owner, own, node: row.node, gates: row.gates,
+    exits: chipExitTerms(row, block.timestamp, own, genesisLive),
+    lockedSil: row.lockedSil, withdrawAt: row.withdrawAt, auditLockUntil: row.auditLockUntil,
     blackbox: row.blackbox, cancelAt, shieldUntil: row.shieldUntil, shieldStock, canResolve, canCancel, canShield,
   };
 }
@@ -395,8 +414,9 @@ export async function sendLiveChipAction(
   await verifyWallet(connection, current);
   const account = connection.account;
   const fresh = await readLiveFabricationChip(action.chipId, account);
-  const eligible = fresh && { resolve: fresh.canResolve, cancel: fresh.canCancel, shield: fresh.canShield }[action.kind];
+  const eligible = fresh && { ...fresh.exits.allowed, resolve: fresh.canResolve, cancel: fresh.canCancel, shield: fresh.canShield }[action.kind];
   if (!fresh || !eligible || !fresh.own || !isAddressEqual(fresh.engine, reviewed.engine) || fresh.id !== reviewed.id
+    || fresh.lockedSil !== reviewed.lockedSil || fresh.withdrawAt !== reviewed.withdrawAt
     || fresh.status !== reviewed.status || !isAddressEqual(fresh.owner, reviewed.owner)) {
     throw new LiveFabricationError("terms");
   }
@@ -424,6 +444,37 @@ export async function confirmedChipAction(receipt: TransactionReceipt, engine: A
     const row = await client.readContract({
       address: engine, abi: fabricationAbi, functionName: "getChip", args: [action.chipId], blockNumber: receipt.blockNumber,
     });
-    if (row.status === 7 && isAddressEqual(row.owner, account)) return "cancelled";
+    if (!isAddressEqual(row.owner, account)) return undefined;
+    if (action.kind === "cancel" && row.status === 7) return "cancelled";
+    if (action.kind === "anneal") return row.status === 3 && row.withdrawAt > 0n ? "annealed" : undefined;
+    if (row.status === 4 && row.lockedSil === 0n && action.kind !== "cancel") {
+      const exitType = { reforge: 0, withdraw: 1, instant: 2 }[action.kind];
+      const matched = parseEventLogs({ abi: fabricationAbi, logs, eventName: "Melted" })
+        .some(({ args }) => args.chipId === action.chipId && args.exitType === exitType);
+      if (matched) return action.kind === "reforge" ? "reforged" : "withdrawn";
+    }
   }
+}
+
+export async function readRefund(account: Address) {
+  const { fab, blockNumber, genesisLive } = await readFabricationContext();
+  if (!genesisLive) throw new LiveFabricationError("genesis");
+  const amount = await client.readContract({ address: fab, abi: fabricationAbi, blockNumber,
+    functionName: "nativeFeeRefunds", args: [account] });
+  return { fab, amount, account };
+}
+
+export async function claimRefund(review: Awaited<ReturnType<typeof readRefund>>, to: string,
+  connection: WalletConnection, current: () => WalletConnection | null) {
+  if (!isAddress(to) || isAddressEqual(to, zeroAddress) || !isAddressEqual(connection.account, review.account)) {
+    throw new LiveFabricationError("invalid");
+  }
+  await verifyWallet(connection, current);
+  const fresh = await readRefund(connection.account);
+  if (fresh.fab !== review.fab || fresh.amount <= 0n || fresh.amount !== review.amount) throw new LiveFabricationError("terms");
+  const { request } = await client.simulateContract({ address: fresh.fab, abi: fabricationAbi, account: connection.account,
+    functionName: "claimNativeFeeRefund", args: [to] });
+  await verifyWallet(connection, current);
+  return createWalletClient({ account: connection.account, chain: xLayer,
+    transport: custom(connection.provider, { retryCount: 0 }) }).writeContract({ ...request, chain: xLayer });
 }

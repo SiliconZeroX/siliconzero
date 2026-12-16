@@ -2,12 +2,11 @@ import { type Address, getAddress, isAddress, isAddressEqual, zeroAddress } from
 import { TCT1_ADDRESS, xLayer, xLayerClient as client } from "@/config/chains";
 import { liveDeployment } from "@/config/prelaunch";
 import { fabOccupancyAbi, miningConnectionsAbi, tapeCodeTest1Abi, test1RegistryAbi } from "./abis";
+import { readBoardReport } from "./registryIndex";
 
 const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
 const LAST_TEST1_ID = 10_000;
-const BATCH_SIZE = 600;
 const SMALL_BATCH_SIZE = 400;
-const CONCURRENT_BATCHES = 4;
 const fabSetting = process.env.NEXT_PUBLIC_FAB_ENGINE_ADDRESS?.trim();
 
 export class LiveMpwMarketError extends Error {}
@@ -138,47 +137,9 @@ function batchOptions(blockNumber: bigint) {
   return { multicallAddress: MULTICALL3, batchSize: 0, blockNumber } as const;
 }
 
-async function readMpwRange(start: number, size: number, context: MarketContext, signal: AbortSignal): Promise<(MpwInfo | null)[]> {
-  const { registry, blockNumber } = context;
-  signal.throwIfAborted();
-  const result = await client.multicall({
-    ...batchOptions(blockNumber),
-    contracts: Array.from({ length: size }, (_, offset) => ({
-      address: registry, abi: test1RegistryAbi, functionName: "mpwInfo", args: [BigInt(start + offset)],
-    }) as const),
-  }).catch(() => []);
-  signal.throwIfAborted();
-  if (size > SMALL_BATCH_SIZE && !result.some((row) => row.status === "success")) {
-    const first = await readMpwRange(start, SMALL_BATCH_SIZE, context, signal);
-    const second = await readMpwRange(start + SMALL_BATCH_SIZE, size - SMALL_BATCH_SIZE, context, signal);
-    return [...first, ...second];
-  }
-  return Array.from({ length: size }, (_, i) => {
-    const row = result[i];
-    return row?.status === "success" ? row.result : null;
-  });
-}
-
 async function discoverListings(context: MarketContext, signal: AbortSignal) {
-  const candidates: Candidate[] = [];
-  let checked = 0;
-  let active = 0n;
-  let invalid = false;
-  // A stale registration can count toward registeredCount. Exhaust the range unless all registered boards are active.
-  for (let start = 1; start <= LAST_TEST1_ID && active < context.registeredCount; start += BATCH_SIZE * CONCURRENT_BATCHES) {
-    const starts = Array.from({ length: CONCURRENT_BATCHES }, (_, i) => start + i * BATCH_SIZE).filter((id) => id <= LAST_TEST1_ID);
-    const pages = await Promise.all(starts.map((id) => readMpwRange(id, Math.min(BATCH_SIZE, LAST_TEST1_ID - id + 1), context, signal)));
-    pages.forEach((page, pageIndex) => page.forEach((info, offset) => {
-      if (info === null) return;
-      checked++;
-      if (!isAddressEqual(info[0], zeroAddress)) active++;
-      if (info[4]) {
-        if (!validListing(info)) invalid = true;
-        else candidates.push({ tokenId: BigInt(starts[pageIndex] + offset), info });
-      }
-    }));
-  }
-  return { candidates, complete: !invalid && active <= context.registeredCount && (active === context.registeredCount || checked === LAST_TEST1_ID) };
+  const report = await readBoardReport(context, signal);
+  return { candidates: report.listings, complete: report.complete };
 }
 
 async function verifyListings(candidates: Candidate[], context: MarketContext, signal: AbortSignal) {

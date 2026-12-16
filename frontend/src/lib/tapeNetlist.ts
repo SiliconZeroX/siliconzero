@@ -1,4 +1,4 @@
-import { type Address, createPublicClient, http, parseAbi } from "viem";
+import { type Address, parseAbi } from "viem";
 import { xLayer } from "viem/chains";
 
 export const TEST1_COLLECTION = "0x0e91460d6823c711643e650a9a4c0cc21de41614" as const;
@@ -107,7 +107,17 @@ export function evaluateTapeBeat(netlist: TapeNetlist, input: Uint8Array, state 
   return { outputs, nextState };
 }
 
-const client = createPublicClient({ chain: xLayer, transport: http("https://rpc.xlayer.tech", { timeout: 8_000, retryCount: 1 }) });
+export class NetlistProofError extends Error {
+  code: "rpc" | "relay" | "commitment";
+  constructor(code: NetlistProofError["code"], cause?: unknown) {
+    super({ rpc: "X Layer read failed.", relay: "TapeRelay read failed.", commitment: "Netlist SHA-256 or size mismatch." }[code], { cause });
+    this.code = code;
+  }
+}
+
+export async function validateNetlistBytes(bytes: Uint8Array<ArrayBuffer>, size: number, sha256: string) {
+  if (bytes.length !== size || await digestNetlist(bytes) !== sha256) throw new NetlistProofError("commitment");
+}
 
 function tapeRelayEndpoint(url: string) {
   const endpoint = new URL(url);
@@ -181,13 +191,17 @@ function cacheVerifiedNetlist(key: string, bytes: Uint8Array, sha256: string) {
 
 export async function readTest1Netlist(tokenId: bigint, signal?: AbortSignal): Promise<NetlistProof> {
   signal?.throwIfAborted();
-  const blockNumber = await client.getBlockNumber({ cacheTime: 0 });
+  const { xLayerClient: client } = await import("@/config/chains");
+  const rpcFailure = (error: unknown): never => { throw new NetlistProofError("rpc", error); };
+  const relayFailure = (error: unknown): never => { throw new NetlistProofError("relay", error); };
+  const [chainId, blockNumber] = await Promise.all([client.getChainId(), client.getBlockNumber({ cacheTime: 0 })]).catch(rpcFailure);
+  if (chainId !== xLayer.id) throw new NetlistProofError("rpc");
   const params = { address: TEST1_COLLECTION, abi: nftAbi, args: [tokenId] as const, blockNumber };
   const [owner, metadataUrl] = await Promise.all([
     client.readContract({ ...params, functionName: "ownerOf" }),
     client.readContract({ ...params, functionName: "tokenURI" }),
-  ]);
-  const metadataBytes = await readTapeRelay(tapeRelayEndpoint(metadataUrl), MAX_METADATA_BYTES, signal);
+  ]).catch(rpcFailure);
+  const metadataBytes = await readTapeRelay(tapeRelayEndpoint(metadataUrl), MAX_METADATA_BYTES, signal).catch(relayFailure);
   const tap = (JSON.parse(new TextDecoder().decode(metadataBytes)) as { tap?: {
     id?: string;
     state?: string;
@@ -207,10 +221,8 @@ export async function readTest1Netlist(tokenId: bigint, signal?: AbortSignal): P
   // Refresh owner and metadata first, then recheck any cached bytes against the latest commitment.
   const cached = await readCachedNetlist(cacheKey, entry.sha256, entry.bytes!);
   signal?.throwIfAborted();
-  const bytes = cached ?? await readTapeRelay(netlistEndpoint, MAX_NETLIST_BYTES, signal);
-  if (!cached && (bytes.length !== entry.bytes || await digestNetlist(bytes) !== entry.sha256)) {
-    throw new Error("Netlist bytes do not match the metadata commitment.");
-  }
+  const bytes = cached ?? await readTapeRelay(netlistEndpoint, MAX_NETLIST_BYTES, signal).catch(relayFailure);
+  if (!cached) await validateNetlistBytes(bytes, entry.bytes!, entry.sha256);
   const netlist = decodeTapeNetlist(bytes);
   if (netlist.nIn !== entry.nIn || netlist.nOut !== entry.nOut || netlist.nand !== entry.nand || netlist.latch !== entry.latch) {
     throw new Error("Decoded netlist metrics disagree with TapeCode metadata.");

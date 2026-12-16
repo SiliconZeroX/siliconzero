@@ -22,12 +22,18 @@ export const test1RegistryAbi = parseAbi([
   "function registeredCount() view returns (uint256)",
   "function registrations(uint256 tokenId) view returns (address holder, uint64 lastFreeIrisAt, uint32 version, uint16 scoreBps, uint16 feeBps, uint8 tier, bool marketOpen)",
   "function softStake(uint256 tokenId)",
+  "function unregister(uint256 tokenId)",
+  "function syncBoard(uint256 tokenId) returns (bool deactivated)",
+  "function isKnown(uint256 tokenId) view returns (bool)",
+  "function registrationVersion(uint256 tokenId) view returns (uint32)",
   "function setMpwConfig(uint256 tokenId, bool open, uint16 feeBps)",
   "function tierOf(uint256 tokenId) view returns (uint8)",
   "function totalRegisteredWeight() view returns (uint256)",
 ]);
 
 export const test1TransferEvent = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 indexed tokenId)");
+export const test1RegisteredEvent = parseAbiItem("event Registered(uint256 indexed tokenId, address indexed holder, uint8 tier, uint16 scoreBps)");
+export const test1UnregisteredEvent = parseAbiItem("event Unregistered(uint256 indexed tokenId, uint32 version)");
 export const test1MarketConfiguredEvent = parseAbiItem("event MarketConfigured(uint256 indexed tokenId, bool open, uint16 feeBps)");
 
 export const genesisClockAbi = parseAbi([
