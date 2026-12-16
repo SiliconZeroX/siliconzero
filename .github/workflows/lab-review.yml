@@ -1,0 +1,52 @@
+name: EDA challenge and static UI
+on:
+  pull_request:
+    paths:
+      - 'challenges/**'
+      - 'examples/**'
+      - 'frontend/**'
+      - '.github/workflows/lab-review.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'challenges/**'
+      - 'examples/**'
+      - 'frontend/**'
+      - '.github/workflows/lab-review.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix examples --ignore-scripts
+      - name: Validate submitted designs in the ephemeral PR checkout
+        if: github.event_name == 'pull_request'
+        run: |
+          node challenges/build.mjs --write
+          if ! git diff --exit-code --quiet -- frontend/src/data/challenge.json; then
+            echo '::notice::Regenerate and review the benchmark snapshot before merging.'
+          fi
+      - run: npm --prefix examples test
+      - run: npm ci --prefix frontend --ignore-scripts
+      - run: npm --prefix frontend test
+      - run: npm --prefix frontend run typecheck
+      - run: npm --prefix frontend run lint
+      - run: npm --prefix frontend run build
+        env:
+          NEXT_PUBLIC_TCT1_ADDRESS: '0x0e91460d6823c711643e650a9a4c0cc21de41614'
+          NEXT_PUBLIC_REGISTRY_ADDRESS: '0x21f89cF1622a10E4795D689E81109B558118c09B'
+          NEXT_PUBLIC_REGISTRY_DEPLOYMENT_BLOCK: '77843145'
+          NEXT_PUBLIC_GENESIS_TIMESTAMP: '0'
