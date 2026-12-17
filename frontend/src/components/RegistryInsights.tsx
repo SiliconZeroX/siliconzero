@@ -7,6 +7,9 @@ import { readBoardHistory, readBoardReport, readWalletEvents, type BoardReport }
 import type { LiveSnapshot, WalletTest1 } from "@/lib/prelaunchClient";
 import type { RegistryAction } from "@/lib/prelaunchWallet";
 import { shortAddress } from "./ui";
+import { rarityNames } from "@/lib/test1Rules";
+import { TCT1_ADDRESS } from "@/config/chains";
+import { TEST1_COLLECTION } from "@/lib/tapeNetlist";
 
 export function useBoardReport(snapshot?: LiveSnapshot) {
   const [latest, setLatest] = useState<BoardReport>();
@@ -31,7 +34,10 @@ export function useBoardReport(snapshot?: LiveSnapshot) {
     return () => controller.abort();
   }, [blockNumber, registeredCount, revision]);
   const report = latest?.complete && latest.registeredCount === registeredCount && snapshot ? latest : undefined;
-  const verified = report && report.blockNumber === blockNumber ? { active: report.active, stale: report.stale.length } : undefined;
+  const verified = report && report.blockNumber === blockNumber ? {
+    active: report.active, stale: report.stale.length,
+    weight: TCT1_ADDRESS.toLowerCase() === TEST1_COLLECTION ? report.rulesPreview?.weight : undefined,
+  } : undefined;
   return { report, verified, failed, retry: () => setRevision(n => n + 1) };
 }
 
@@ -41,12 +47,13 @@ export function RegistryInsights({ report, failed, retry, connected, disabled, o
 }) {
   const { t, locale } = useLocale();
   const [shown, setShown] = useState(8);
+  const preview = TCT1_ADDRESS.toLowerCase() === TEST1_COLLECTION ? report?.rulesPreview : null;
   const metrics = [
     [t("有效母板", "Active boards"), report?.active],
     [t("转手待同步", "Pending sync"), report?.stale.length],
     [t("独立持有钱包", "Distinct wallets"), report?.wallets],
     [t("MPW 挂牌", "MPW listings"), report?.listings.length],
-    [t("挂牌总槽位", "Listed capacity"), report?.slots],
+    [t("生产槽位", "Production slots"), preview?.slots],
   ] as const;
   return <section className="border-y border-slate-700/60 py-4" aria-label={t("主网登记核对", "Mainnet registration check")} data-board-stats>
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -63,13 +70,16 @@ export function RegistryInsights({ report, failed, retry, connected, disabled, o
     {!report && <p className="quiet mt-3 text-sm" role="status">{failed
       ? t("本次核对不完整，暂不显示统计。登记与单卡查询仍可使用。", "Incomplete verification. Totals withheld. Registration and single-token lookup remain available.")
       : t("正在核对登记记录、当前持有人及 MPW 条款…", "Checking registrations, current owners and MPW terms…")}</p>}
+    {preview && <details className="board-network">
+      <summary>
+        {t("官方稀有度分布", "Official rarity distribution")}
+      </summary>
+      <div>{rarityNames.map(([zh, en], i) => <span key={en}>{t(zh, en)} · {i + 1} {t("槽", "slots")} <b>× {preview.byRarity[i]}</b></span>)}</div>
+      <p>{t("按原登记自动计算，转手待同步的卡不计入。生产槽位不代表当前 MPW 可租数量。", "Uses existing registrations and excludes stale transfers. Production slots are distinct from live MPW availability.")}</p>
+    </details>}
     {report && <details className="mt-3 min-w-0 text-sm">
-      <summary className="cursor-pointer text-cyan-200">{t("等级分布与失效登记", "Tier distribution and stale registrations")}</summary>
-      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-slate-300">
-        {[t("标准 DUV", "Standard DUV"), t("先进 DUV", "Advanced DUV"), t("浸没式 DUV", "Immersion DUV"), t("旗舰 EUV", "Flagship EUV")].map((name, i) =>
-          <span key={i}>{name} <b className="font-mono text-white">{report.tiers[i]}</b></span>)}
-      </div>
-      <p className="quiet my-3">{t("进度条显示 Registry 登记总数。创世前复核要求至少 1,000 张有效登记，并完成全部转手同步。挂牌容量包含已占用槽位。", "The progress bar shows all Registry entries. The pre-launch check requires 1,000 active boards and no unsynced transfers. Listed capacity includes occupied slots.")}</p>
+      <summary className="cursor-pointer text-cyan-200">{t("登记核对与转手记录", "Registration checks and transfers")}</summary>
+      <p className="quiet my-3">{t("进度条显示 Registry 登记总数。创世前复核要求至少 1,000 张有效登记，并完成全部转手同步。", "The progress bar shows all Registry entries. The pre-launch check requires 1,000 active boards and no unsynced transfers.")}</p>
       {report.stale.length > 0 && !connected && <a href="#live-test1-activation" className="text-cyan-200">{t("连接钱包后可逐笔同步，需支付网络费。", "Connect a wallet to sync individual records. Network fees apply.")}</a>}
       {report.stale.slice(0, shown).map(row => <div key={String(row.tokenId)} className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 py-3">
         <span>Test1 #{String(row.tokenId)} · {t("登记钱包", "Registered")} <span title={row.registered}>{shortAddress(row.registered)}</span> → {t("持有人", "Owner")} <span title={row.owner}>{shortAddress(row.owner)}</span></span>

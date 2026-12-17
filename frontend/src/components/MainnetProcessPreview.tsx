@@ -9,12 +9,6 @@ import { SectionTitle, Stat } from "./ui";
 const OPEN_REDLINE_NODE = 3;
 const REFERENCE_GATES = 100;
 const BASE_YIELD = 65;
-const MPW_TIER_LABELS = {
-  standard: "标准 DUV",
-  advanced: "先进 DUV",
-  immersion: "浸没式 DUV",
-  flagship: "旗舰 EUV",
-} as const;
 type Mounting = "standalone" | keyof typeof TIERS;
 
 type MainnetProcessPreviewProps = {
@@ -70,7 +64,7 @@ export function MainnetProcessPreview({
       <select value={mounting} onChange={(event) => setMounting(event.target.value as Mounting)}>
         <option value="standalone">{t("独立流片", "Standalone")} · {BASE_YIELD}%</option>
         {(Object.keys(TIERS) as Array<keyof typeof TIERS>).map((tier) => <option key={tier} value={tier}>
-          {t(MPW_TIER_LABELS[tier], TIERS[tier].title)} · {BASE_YIELD + TIERS[tier].yieldBonus}%
+          MPW +{TIERS[tier].yieldBonus}% · {BASE_YIELD + TIERS[tier].yieldBonus}%
         </option>)}
       </select>
     </label>

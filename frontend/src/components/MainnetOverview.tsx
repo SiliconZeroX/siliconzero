@@ -23,20 +23,15 @@ type MainnetOverviewProps = {
   snapshot?: LiveSnapshot;
   source: ActivationSource;
   verifyHref?: string;
+  connected?: boolean;
   verification?: ReactNode;
   registryStats?: ReactNode;
-  verified?: { active: number; stale: number };
+  verified?: { active: number; stale: number; weight?: number };
   microscope?: ReactNode;
   children?: ReactNode;
 };
 
-function formatWeight(weight: bigint, locale: string) {
-  const whole = (weight / 10_000n).toLocaleString(locale);
-  const fraction = (weight % 10_000n).toString().padStart(4, "0").replace(/0+$/, "");
-  return fraction ? `${whole}.${fraction}` : whole;
-}
-
-export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-activation", verification, microscope, registryStats, verified, children }: MainnetOverviewProps) {
+export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-activation", connected, verification, microscope, registryStats, verified, children }: MainnetOverviewProps) {
   const { locale, t } = useLocale();
   const numberLocale = locale === "zh" ? "zh-CN" : "en-US";
   const state = snapshot?.genesisState;
@@ -54,7 +49,7 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
         : t("正在核对链上创世状态", "On-chain status unverified");
 
   const steps = [
-    { href: verifyHref, label: t("核验 / 零锁仓登记 Test1", "Verify and register Test1") },
+    { href: verifyHref, label: connected ? t("查看 Test1 主板与登记状态", "Review Test1 boards and status") : t("核验 / 零锁仓登记 Test1", "Verify and register Test1") },
     { href: "#mpw", label: t("浏览主网 MPW 市场", "Explore the MPW market") },
     { href: "#litho", label: t("核验网表与测算流片用料", "Verify a design and size the fab order") },
   ];
@@ -83,7 +78,7 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
         <h1>{t("从网表到", "Netlist to ")}<span>{t("芯片", "silicon")}</span></h1>
         <p>{t("核验真实 TapeCode-Test1 网表，登记主板和配置 MPW 外租。", "Verify a real TapeCode-Test1 netlist, register your motherboard, and configure MPW rental.")}</p>
         <div className="hero-actions">
-          <a className="button button-primary" href={verifyHref}>{t("预激活我的 Test1", "Activate my Test1")} <ArrowRight size={16} aria-hidden="true" /></a>
+          <a className="button button-primary" href={verifyHref}>{connected ? t("查看我的 Test1", "View my Test1") : t("预激活我的 Test1", "Activate my Test1")} <ArrowRight size={16} aria-hidden="true" /></a>
           <a className="button button-secondary" href="?demo=1"><CirclePlay size={17} aria-hidden="true" />{t("体验完整沙盒", "Try the full sandbox")}</a>
         </div>
       </div>
@@ -103,19 +98,20 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
       </ol>
     </nav>
 
+    {connected && children}
     <div className="overview-workspace">
       <div className="grid min-w-0 gap-3">{verification ?? <section className="surface tool-panel proof-panel">
         <SectionTitle icon={CircuitBoard} title={t("核验真实 Test1", "Verify a real Test1")}
           description={t("读取 X Layer 上的网表与持有人。", "Check the netlist and current holder on X Layer.")} />
         <div className="mt-3"><a className="button button-secondary" href={verifyHref}>{t("打开 Test1 核验", "Open Test1 verification")} <ArrowRight size={15} aria-hidden="true" /></a></div>
-      </section>}{children}</div>
+      </section>}{!connected && children}</div>
       <section className="kpi-strip" aria-label={t("主网指标", "Mainnet metrics")} data-mainnet-metrics>
         <Metric icon={CircuitBoard} label={t("已登记 Test1", "Registered Test1")}
           value={snapshot?.registeredCount.toLocaleString(numberLocale) ?? "—"}
           detail={t("Registry 链上计数", "Registry count on X Layer")} />
-        <Metric tone="green" icon={Gauge} label={t("登记算力权重", "Registered hashrate weight")}
-          value={snapshot?.registeredWeight == null ? "—" : <>{formatWeight(snapshot.registeredWeight, numberLocale)} <small>H/s</small></>}
-          detail={t("当前登记总权重", "Total recorded registration weight")} />
+        <Metric tone="green" icon={Gauge} label={t("主板初始总算力", "Total initial board weight")}
+          value={verified?.weight == null ? "—" : <>{verified.weight.toLocaleString(numberLocale)} <small>H/s</small></>}
+          detail={t("有效登记 · NAND + LATCH", "Active boards · NAND + LATCH")} />
         <Metric tone="amber" icon={Clock3} label={t("创世状态", "Genesis status")}
           value={genesisLabel} detail={genesisDetail} />
         <Metric tone="violet" icon={RadioTower} label={t("已核验区块", "Verified block")}
