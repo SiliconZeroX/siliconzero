@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, ArrowUpRight, Check, Download, FileUp, Trophy, WandSparkles } from "lucide-react";
+import { Activity, ArrowRight, ArrowUpRight, Binary, Check, Cpu, Download, FileUp, Grid3X3, Trophy, WandSparkles } from "lucide-react";
 import { useRef, useState } from "react";
 import { hexToBytes, toHex } from "viem";
 import { xLayerClient } from "@/config/chains";
@@ -30,13 +30,17 @@ function designLabel(design: EdaDesign, t: Translate) {
 
 function DepthChart({ design, reference }: { design: EdaDesign; reference: EdaDesign }) {
   const { t } = useLocale();
-  const max = Math.max(design.metrics.depth, reference.metrics.depth);
+  const tick = Math.ceil(Math.max(design.metrics.depth, reference.metrics.depth) / 4);
+  const max = tick * 4;
   return <figure className="lab-depth">
     <figcaption>
       <strong>{t("各输出位的逻辑深度", "Logic depth by output")}</strong>
       <span><i />{reference.kind === "reference" ? t("参考", "Reference") : t("原设计", "Original")}<i />{t("当前", "Selected")}</span>
     </figcaption>
     <div className="lab-bars">
+      <div className="lab-axis" aria-hidden="true">
+        {[4, 3, 2, 1, 0].map(n => <span key={n}>{n * tick}</span>)}
+      </div>
       {design.outputDepths.map((d, i) => {
         const base = reference.outputDepths[i];
         const title = `Y${i}  ·  ${base} → ${d}`;
@@ -69,7 +73,7 @@ function Metrics({ design, reference }: { design: EdaDesign; reference: EdaDesig
         return <div key={id}>
           <dt>{label}</dt>
           <dd><span>{from} → </span>{to}</dd>
-          <dd className={change < 0 ? "lab-better" : ""}>
+          <dd className={change < 0 ? "lab-better" : change > 0 ? "lab-increase" : ""}>
             {change ? `${change > 0 ? "+" : ""}${change.toFixed(2)}%` : t("同基准", "Unchanged")}
           </dd>
         </div>;
@@ -157,7 +161,7 @@ function InputProbe({ design }: { design: EdaDesign }) {
   const hex = (n: number) => "0x" + n.toString(16).padStart(2, "0").toUpperCase();
   const binary = output.toString(2).padStart(design.outputMasks.length, "0");
   return <div className="lab-probe">
-    <h4>{t("抽查一组输入", "Inspect an input")}</h4>
+    <h4>{t("抽查一组输入", "Inspect an input")}<Activity size={18} aria-hidden="true" /></h4>
     <label>
       <span>{multiply ? "A" : t("输入", "Input")}</span>
       <input type="range" min={0} max={multiply ? 15 : 255} value={a} onChange={e => setA(Number(e.target.value))} />
@@ -169,7 +173,13 @@ function InputProbe({ design }: { design: EdaDesign }) {
       <b>{b}</b>
     </label>}
     <output><span>{multiply ? `${a} × ${b} = ${output}` : `S-Box(${hex(a)}) = ${hex(output)}`}</span>
-      <span aria-label={binary}>{binary.split("").map((bit, i) => <i key={i} data-bit={bit}>{bit}</i>)}</span>
+      <span className="lab-bits" aria-label={binary}>
+        <svg aria-hidden="true" viewBox={`0 0 ${binary.length * 20} 30`} preserveAspectRatio="none">
+          <path d={binary.split("").map((bit, i) => `${i ? "V" : "M0 "}${bit === "1" ? 4 : 26}h20`).join(" ")}
+            vectorEffect="non-scaling-stroke" />
+        </svg>
+        {binary.split("").map((bit, i) => <i key={i} data-bit={bit}>{bit}</i>)}
+      </span>
     </output>
     <p>{t("拖动滑块，查看当前网表实际计算的输出位。", "Move the sliders to inspect the bits computed by this design.")}</p>
   </div>;
@@ -361,10 +371,13 @@ export default function EdaLab({ trial }: { trial?: Trial }) {
   const [index, setIndex] = useState(0);
   return <section className="lab-panel" aria-labelledby="eda-lab-title">
     <div className="lab-top">
-      <h2 id="eda-lab-title">{t("EDA 电路实验室", "EDA Lab")}</h2>
+      <h2 id="eda-lab-title"><Cpu size={22} aria-hidden="true" />{t("EDA 电路实验室", "EDA Lab")}</h2>
       <div className="lab-tabs" role="group" aria-label={t("实验室赛道", "Lab track")}>
         {EDA_TRACKS.map((spec, i) => <button key={spec.id} data-eda-track={spec.id} type="button"
-          aria-pressed={index === i} onClick={() => setIndex(i)}>{spec.label}</button>)}
+          aria-pressed={index === i} onClick={() => setIndex(i)}>
+          {spec.id === "PoD-Mul4x6" ? <Binary size={16} aria-hidden="true" /> : <Grid3X3 size={15} aria-hidden="true" />}
+          {spec.label}
+        </button>)}
       </div>
     </div>
     <DesignReview key={index} spec={EDA_TRACKS[index]} rows={designs[index]} trial={trial} />
