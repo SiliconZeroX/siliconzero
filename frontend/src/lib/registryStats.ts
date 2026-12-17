@@ -1,4 +1,5 @@
 import { type Address, isAddressEqual, zeroAddress } from "viem";
+import { registryCapacity, summarizeActiveBoards } from "./test1Rules";
 
 export const LAST_BOARD_ID = 10_000;
 const key = (registry: Address) => `siliconzero:registration-hints:196:${registry.toLowerCase()}`;
@@ -26,6 +27,7 @@ export type VerifiedBoard = {
 export function registryStats(rows: VerifiedBoard[], registeredCount: bigint) {
   const stale: VerifiedBoard[] = [];
   const listings: VerifiedBoard[] = [];
+  const activeIds: bigint[] = [];
   const tiers = [0, 0, 0, 0];
   const wallets = new Set<string>();
   const seen = new Set<bigint>();
@@ -40,7 +42,8 @@ export function registryStats(rows: VerifiedBoard[], registeredCount: bigint) {
       stale.push(row);
       continue;
     }
-    if (!isAddressEqual(active, owner) || capacity !== [1, 2, 3, 5][tier]) throw Error("Invalid MPW status");
+    if (!isAddressEqual(active, owner) || capacity !== registryCapacity[tier]) throw Error("Invalid MPW status");
+    activeIds.push(tokenId);
     tiers[tier]++;
     wallets.add(owner.toLowerCase());
     if (open) {
@@ -49,8 +52,9 @@ export function registryStats(rows: VerifiedBoard[], registeredCount: bigint) {
       listings.push(row);
     }
   }
+  const complete = BigInt(rows.length) === registeredCount;
   return {
-    complete: BigInt(rows.length) === registeredCount,
+    complete, rulesPreview: summarizeActiveBoards(activeIds, complete),
     active: rows.length - stale.length, wallets: wallets.size, slots, tiers, stale, listings,
   };
 }
