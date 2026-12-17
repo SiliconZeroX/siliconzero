@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, ArrowUpRight, Check, CircuitBoard, Clock3, Download, Fingerprint, Layers3, Vault } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Binary, Check, CircuitBoard, Clock3, Download, Fingerprint, Grid3X3, Layers3, Vault } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { formatUnits, hexToBytes, toHex } from "viem";
@@ -56,7 +56,9 @@ function Tracks() {
     <div className="eda-track-grid">
       {EDA_TRACKS.map((track) => <article key={track.id} className="surface eda-track-card">
         <div className="eda-track-title">
-          <span className="section-icon"><CircuitBoard size={18} aria-hidden="true" /></span>
+          <span className="section-icon">
+            {track.id === "PoD-Mul4x6" ? <Binary size={21} aria-hidden="true" /> : <Grid3X3 size={19} aria-hidden="true" />}
+          </span>
           <h3>{track.label}</h3>
           <span className="eda-live"><i className="status-dot green" aria-hidden="true" />{t("已注册", "Registered")}</span>
         </div>

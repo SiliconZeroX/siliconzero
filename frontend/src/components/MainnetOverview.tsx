@@ -1,4 +1,4 @@
-import { Activity, ArrowRight, ArrowUpRight, CircuitBoard, Clock3, Cpu, Crosshair, FileCheck2, Gauge, Layers3, RadioTower, Vault } from "lucide-react";
+import { Activity, ArrowRight, ArrowUpRight, CircuitBoard, Clock3, CirclePlay, Cpu, Crosshair, FileCheck2, Gauge, Layers3, RadioTower, Vault } from "lucide-react";
 import type { ReactNode } from "react";
 import { type Address, zeroAddress } from "viem";
 import { parseGenesisTimestamp } from "@/lib/launchPreview";
@@ -12,7 +12,7 @@ import { Metric, SectionTitle } from "./ui";
 export function HeroIllustration({ activationCount, source, verified }: { activationCount: bigint | null; source: ActivationSource; verified?: MainnetOverviewProps["verified"] }) {
   return <div className="hero-glass">
     <div className="hero-visual" aria-hidden="true">
-      <div className="hero-wafer">{Array.from({ length: 24 }, (_, index) => <i key={index} />)}</div>
+      <div className="wafer-optic" />
       <div className="hero-euv-line" />
     </div>
     <ActivationProgress activationCount={activationCount} source={source} verified={verified} />
@@ -54,9 +54,9 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
         : t("正在核对链上创世状态", "On-chain status unverified");
 
   const steps = [
-    { icon: CircuitBoard, href: verifyHref, label: t("核验 / 零锁仓登记 Test1", "Verify and register Test1") },
-    { icon: Layers3, href: "#mpw", label: t("浏览主网 MPW 市场", "Explore the MPW market") },
-    { icon: Cpu, href: "#litho", label: t("核验网表与测算流片用料", "Verify a design and size the fab order") },
+    { href: verifyHref, label: t("核验 / 零锁仓登记 Test1", "Verify and register Test1") },
+    { href: "#mpw", label: t("浏览主网 MPW 市场", "Explore the MPW market") },
+    { href: "#litho", label: t("核验网表与测算流片用料", "Verify a design and size the fab order") },
   ];
 
   function binding(address: Address | null | undefined) {
@@ -84,7 +84,7 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
         <p>{t("核验真实 TapeCode-Test1 网表，登记主板和配置 MPW 外租。", "Verify a real TapeCode-Test1 netlist, register your motherboard, and configure MPW rental.")}</p>
         <div className="hero-actions">
           <a className="button button-primary" href={verifyHref}>{t("预激活我的 Test1", "Activate my Test1")} <ArrowRight size={16} aria-hidden="true" /></a>
-          <a className="button button-secondary" href="?demo=1">{t("体验完整沙盒", "Try the full sandbox")}</a>
+          <a className="button button-secondary" href="?demo=1"><CirclePlay size={17} aria-hidden="true" />{t("体验完整沙盒", "Try the full sandbox")}</a>
         </div>
       </div>
       <HeroIllustration activationCount={snapshot?.registeredCount ?? null} source={source} verified={verified} />
@@ -93,10 +93,10 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
     <nav className="quick-start" aria-labelledby="mainnet-quick-start-title">
       <div className="quick-start-heading"><h2 id="mainnet-quick-start-title">{t("三步上手", "Quick start")}</h2></div>
       <ol className="quick-start-grid">
-        {steps.map(({ icon: Icon, href, label }, index) => <li key={href}>
+        {steps.map(({ href, label }, index) => <li key={href}>
           <a className="quick-step-link" href={href}>
             <span className="quick-step-index" aria-hidden="true">{`0${index + 1}`}</span>
-            <span className="quick-step-label"><Icon size={14} aria-hidden="true" />{label}</span>
+            <span className="quick-step-label">{label}</span>
             <ArrowRight className="quick-step-arrow" size={14} aria-hidden="true" />
           </a>
         </li>)}

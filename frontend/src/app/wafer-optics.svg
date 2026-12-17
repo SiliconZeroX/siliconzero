@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 840 340" fill="none">
+  <defs>
+    <!-- Thin-film reflections across the die surface. -->
+    <linearGradient id="film" x1="0" y1=".2" x2="1" y2=".64">
+      <stop stop-color="#20418a"/><stop offset=".1" stop-color="#2c75ab"/>
+      <stop offset=".19" stop-color="#3aebff"/><stop offset=".25" stop-color="#317bc5"/>
+      <stop offset=".31" stop-color="#235ca8"/><stop offset=".41" stop-color="#9877fc"/>
+      <stop offset=".49" stop-color="#3d66bd"/><stop offset=".61" stop-color="#0c2158"/>
+      <stop offset=".69" stop-color="#135ba6"/><stop offset=".82" stop-color="#00caff"/>
+      <stop offset=".9" stop-color="#5488eb"/><stop offset="1" stop-color="#33357a"/>
+    </linearGradient>
+    <linearGradient id="spectrum" x2=".15" y2="1">
+      <stop stop-color="#d5faff" stop-opacity=".58"/><stop offset=".14" stop-color="#61b5ff" stop-opacity=".12"/>
+      <stop offset=".33" stop-color="#031023" stop-opacity=".7"/><stop offset=".48" stop-color="#071433" stop-opacity=".31"/>
+      <stop offset=".56" stop-color="#388bc6" stop-opacity=".03"/><stop offset=".68" stop-color="#0d133c" stop-opacity=".67"/>
+      <stop offset=".82" stop-color="#552189" stop-opacity=".18"/><stop offset=".93" stop-color="#40b4ed" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#bcffff" stop-opacity=".69"/>
+    </linearGradient>
+    <linearGradient id="glint" x1="0" y1="0" x2=".95" y2=".36">
+      <stop stop-color="#01082b" stop-opacity=".43"/><stop offset=".26" stop-color="#0d629a" stop-opacity=".15"/>
+      <stop offset=".38" stop-color="#b5ffff" stop-opacity=".3"/><stop offset=".47" stop-color="#f6f8ff" stop-opacity=".46"/>
+      <stop offset=".58" stop-color="#99fdff" stop-opacity=".22"/><stop offset=".74" stop-color="#14418f" stop-opacity="0"/>
+      <stop offset="1" stop-color="#0b1c58" stop-opacity=".6"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#5de6fa"/><stop offset=".04" stop-color="#c6faff"/><stop offset=".11" stop-color="#2779ae"/>
+      <stop offset=".18" stop-color="#23467b"/><stop offset=".28" stop-color="#e8ffff"/>
+      <stop offset=".32" stop-color="#72edff"/><stop offset=".37" stop-color="#245ea7"/><stop offset=".48" stop-color="#182b59"/>
+      <stop offset=".61" stop-color="#465bba"/><stop offset=".68" stop-color="#bfcaef"/><stop offset=".726" stop-color="#58d7ff"/>
+      <stop offset=".8" stop-color="#2273b6"/><stop offset=".93" stop-color="#122954"/><stop offset="1" stop-color="#87eafb"/>
+    </linearGradient>
+    <linearGradient id="rim" x1=".07" y1=".78" x2="1" y2=".1">
+      <stop stop-color="#71d8ff"/><stop offset=".16" stop-color="#f6ffff"/><stop offset=".32" stop-color="#579de1"/>
+      <stop offset=".48" stop-color="#c5cdff"/><stop offset=".67" stop-color="#308fcf"/><stop offset=".82" stop-color="#b6feff"/><stop offset="1" stop-color="#347be9"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#0abfed" stop-opacity=".58"/><stop offset=".52" stop-color="#0a77fa" stop-opacity=".24"/><stop offset="1" stop-color="#054a8d" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="plasma">
+      <stop stop-color="#fff"/><stop offset=".1" stop-color="#c4fcff"/><stop offset=".3" stop-color="#36d3ff" stop-opacity=".9"/>
+      <stop offset="1" stop-color="#0079ff" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="die" patternUnits="userSpaceOnUse" width="29" height="30">
+      <rect width="29" height="30" fill="#020c28" fill-opacity=".12" stroke="#021435" stroke-width="1.9"/>
+      <path d="M.6 29.4V.6H28.4V29.4Z" stroke="#d2fbff" stroke-width=".56"/>
+      <path d="M2 27V2H27M22 28V3M3 23H21M3 11H21M12 4V10" stroke="#b9edff" stroke-opacity=".6" stroke-width=".47"/>
+      <path d="M3 3H11V10H3ZM13 3H21V10H13ZM3 12H14V22H3ZM15 12H21V22H15ZM3 24H21V28H3ZM23 3H27V28H23Z" fill="#051e4d" fill-opacity=".33"/>
+      <path d="M4 4H10M4 6H10M4 8H10M14 4H20M14 6H20M14 8H20M16 13H20M16 15H20M16 17H20M16 19H20M16 21H20M4 25H19M4 27H19M24 4V26M26 4V26" stroke="#a7f6fe" stroke-width=".58" stroke-opacity=".7"/>
+      <path d="M4 21V13H13V21ZM5 20V16L7 14H12M7 20V17L8 16H12V20" stroke="#4dcfff" stroke-width=".5"/>
+      <path d="M2 29H27M28 2V26" stroke="#f5d699" stroke-width=".65" stroke-dasharray=".7 1.6"/>
+    </pattern>
+    <pattern id="stepper" width="116" height="120" patternUnits="userSpaceOnUse">
+      <path d="M0 0H58V30H0ZM58 60H87V120H58Z" fill="#040624" opacity=".21"/>
+      <path d="M0 60H29V90H0ZM58 30H116V60H58Z" fill="#b0eeff" opacity=".12"/>
+      <path d="M87 0H116V30H87ZM0 90H58V120H0Z" fill="#656bff" opacity=".23"/>
+      <path d="M0 0H116M0 0V120" stroke="#ffe9d7" stroke-width="1.3" opacity=".68"/>
+    </pattern>
+    <g id="flare">
+      <ellipse rx="66" ry="3.2" fill="url(#plasma)"/>
+      <ellipse rx="19" ry="13" fill="url(#plasma)" opacity=".6"/>
+      <ellipse rx="3.2" ry="1.2" fill="white"/>
+    </g>
+    <g id="cross" stroke="#a6ebff" stroke-width="1.15"><path d="M-5 0H5M0 -5V5"/></g>
+    <g id="ring" stroke="#53c8ff">
+      <circle r="294" stroke-opacity=".34"/>
+      <circle r="300" stroke-width="6" stroke-dasharray="1 5.283" stroke-opacity=".52"/>
+      <circle r="304" stroke-width="13" stroke-dasharray="1.5 38.29" stroke-opacity=".66"/>
+      <circle r="317" stroke-opacity=".19"/>
+      <circle r="335" stroke-opacity=".35" stroke-dasharray="128 15 22 11 266 12 44 176"/>
+      <circle r="318" stroke-width="2.2" stroke-dasharray="60 260 44 91 6 75 93 370" stroke-opacity=".86"/>
+      <circle r="373" stroke-opacity=".17"/>
+      <circle r="395" stroke-opacity=".34" stroke-dasharray="1.2 7"/>
+    </g>
+    <g id="edgeprofile">
+      <circle r="253" fill="#07162e" stroke="url(#edge)" stroke-width="3"/>
+    </g>
+  </defs>
+  <ellipse cx="423" cy="174" rx="413" ry="188" fill="url(#halo)" opacity=".76"/>
+  <g transform="translate(428 165) rotate(-10)">
+    <use xlink:href="#ring" transform="translate(0 13) scale(1 .422)"/>
+    <g transform="translate(0 20) scale(1 .422)">
+      <circle r="268" fill="url(#halo)" stroke="#3dbafc" stroke-opacity=".45" stroke-width="1.5"/>
+      <circle r="253" fill="#020819" stroke="#0985c5" stroke-width="3"/>
+      <circle r="260" stroke="#49edff" stroke-width="3.1" stroke-dasharray="107 6 3 8 206 126 36 77 12 108 264 30 8 85"/>
+    </g>
+    <use xlink:href="#edgeprofile" transform="translate(0 11) scale(1 .422)"/>
+    <use xlink:href="#edgeprofile" transform="translate(0 8) scale(1 .422)"/>
+    <circle r="253" fill="url(#edge)" transform="translate(0 6) scale(1 .422)"/>
+    <g transform="scale(1 .422)">
+      <circle r="254" fill="#071630" stroke="url(#rim)" stroke-width="2"/>
+      <circle r="251" fill="url(#film)"/>
+      <circle r="251" fill="url(#spectrum)"/>
+      <g transform="rotate(-27)">
+        <circle r="249" fill="url(#die)"/>
+        <circle r="249" fill="url(#stepper)"/>
+      </g>
+      <circle r="251" fill="url(#glint)" opacity=".68"/>
+      <circle r="249" stroke="url(#edge)" stroke-width="1.6"/>
+      <circle r="253" stroke="url(#rim)" stroke-width="2.1"/>
+      <path d="M-246 -58A253 253 0 0 1 -132 -216M-158 197A253 253 0 0 0 -29 251M150 204A253 253 0 0 0 240 80" stroke="#e8ffff" stroke-width="3.3"/>
+    </g>
+  </g>
+  <use xlink:href="#flare" transform="translate(318 283) rotate(-3)"/>
+  <use xlink:href="#flare" transform="translate(565 52) scale(.72)"/>
+  <g opacity=".74">
+    <use xlink:href="#cross" x="153" y="116"/><use xlink:href="#cross" x="709" y="214"/>
+    <use xlink:href="#cross" x="236" y="314"/><use xlink:href="#cross" x="676" y="32"/>
+  </g>
+</svg>

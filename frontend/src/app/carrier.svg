@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 600 184" fill="none">
+  <defs>
+    <linearGradient id="line">
+      <stop stop-color="#1263d1" stop-opacity="0"/><stop offset=".45" stop-color="#2d67b6"/>
+      <stop offset=".83" stop-color="#5bc6ff"/><stop offset="1" stop-color="#eafaff"/>
+    </linearGradient>
+    <linearGradient id="nickel" x2=".75" y2="1">
+      <stop stop-color="#beeaff"/><stop offset=".18" stop-color="#4d72a9"/>
+      <stop offset=".45" stop-color="#23416b"/><stop offset=".56" stop-color="#baedff"/>
+      <stop offset=".81" stop-color="#597bb1"/><stop offset="1" stop-color="#3ae4fe"/>
+    </linearGradient>
+    <linearGradient id="glass" x1=".18" y1="0" x2=".73" y2="1">
+      <stop stop-color="#2c5079"/><stop offset=".39" stop-color="#102954"/>
+      <stop offset=".41" stop-color="#112549"/><stop offset=".83" stop-color="#09182a"/>
+      <stop offset="1" stop-color="#143762"/>
+    </linearGradient>
+    <radialGradient id="field"><stop stop-color="#35daff" stop-opacity=".54"/><stop offset=".41" stop-color="#248bff" stop-opacity=".23"/><stop offset="1" stop-color="#255cf5" stop-opacity="0"/></radialGradient>
+    <g id="fan" stroke-width=".8">
+      <path stroke="url(#line)" opacity=".74" d="M0 15h89l24 24h61l23 23h53M28 18h47l32 32h52l18 18h73M65 49h37l9 9h37l16 16h86M0 59h71l14 14h52l7 7h106M47 62h19l17 17h26l7 7h134M0 92h250M199 49h16l7 7h28"/>
+      <path stroke="url(#line)" d="M45 9h61l19 19h42l18 18h13M71 89h22m40-21h13l12 12h36M182 20h19l14 14h19l16 16"/>
+      <path stroke="#6edbff" stroke-dasharray="31 5 2 64 5 126" d="M246 74h-82l-16-16H112M118 39h56l23 23h34"/>
+      <g fill="#a7efff"><circle cx="199" cy="48" r="2"/><circle cx="132" cy="68" r="2"/><circle cx="92" cy="89" r="1.4"/></g>
+      <g stroke="#5cafff" opacity=".75"><circle cx="181" cy="20" r="2"/><circle cx="66" cy="49" r="2.5"/><circle cx="217" cy="34" r="1.3"/></g>
+    </g>
+    <g id="bus"><use xlink:href="#fan"/><use xlink:href="#fan" transform="translate(0 184) scale(1 -1)"/></g>
+    <g id="pins">
+      <path d="M-42 -52H42" stroke="url(#nickel)" stroke-width="11" stroke-dasharray="3 3"/>
+      <path d="M-32 -69h12l8 8v11M-6 -51v-25l-8-8M6 -50v-13l14-14h9M12 -50v-9l8-8h38l8 8h13" stroke="#539aef" opacity=".74"/>
+      <path d="M0 -50v-34M-24-52v-9h-18l-10-10h-12" stroke="#6091ca" opacity=".5"/>
+      <circle cx="-32" cy="-69" r="1.6" fill="#64d5fa"/><circle cx="29" cy="-77" r="1.6" fill="#64d5fa"/>
+      <path d="M-64-46v-9h9M55-55h9v9" stroke="#66cdfa"/>
+    </g>
+  </defs>
+  <ellipse cx="300" cy="92" rx="278" ry="100" fill="url(#field)"/>
+  <use xlink:href="#bus"/><use xlink:href="#bus" transform="translate(600 0) scale(-1 1)"/>
+  <g transform="translate(300 92)">
+    <use xlink:href="#pins"/><use xlink:href="#pins" transform="rotate(90)"/>
+    <use xlink:href="#pins" transform="rotate(180)"/><use xlink:href="#pins" transform="rotate(270)"/>
+    <rect x="-51" y="-51" width="102" height="102" rx="9" stroke="#4fc3ff" fill="#061128"/>
+    <rect x="-48" y="-48" width="96" height="96" rx="7" stroke="url(#nickel)" stroke-width="3" fill="#1b3567"/>
+    <rect x="-43" y="-43" width="86" height="86" rx="4" stroke="#4d97cb" stroke-width="2" stroke-dasharray="1 2"/>
+    <rect x="-39" y="-39" width="78" height="78" rx="4" stroke="url(#nickel)" fill="url(#glass)"/>
+    <circle cx="-32" cy="-32" r="2" fill="#83cdff"/>
+    <g transform="scale(.075) translate(-512 -512)">
+      <path fill="#fff" d="M380 215H644L689 260 638 311 614 286H409L286 409V614L310 639 259 690 215 645V380Z"/>
+  <path fill="#fff" d="M764 335L809 380V645L645 809H379L335 764 385 713 410 738H614L738 614V409L713 385Z"/>
+  <path fill="#4ce4ff" d="M761 217H853L659 410H487L471 427 617 573V623L562 678H392L262 807H170L364 614H536L552 598 405 452V403L461 346H631Z"/>
+    </g>
+  </g>
+</svg>
