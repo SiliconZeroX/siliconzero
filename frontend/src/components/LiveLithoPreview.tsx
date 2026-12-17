@@ -14,7 +14,7 @@ import { Empty, fmt, SectionTitle, shortAddress, Stat } from "./ui";
 type Selection = { id: string; listing: LiveMpwListing | null; failed: boolean; requestedAt?: bigint };
 
 export function LiveLithoPreview({ blockNumber, selectedBoardId, genesisLive }: { blockNumber?: bigint; selectedBoardId?: string; genesisLive: boolean }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [selection, setSelection] = useState<Selection>();
 
   useEffect(() => {
@@ -34,7 +34,7 @@ export function LiveLithoPreview({ blockNumber, selectedBoardId, genesisLive }: 
 
   const selected = selection?.id === selectedBoardId ? selection : undefined;
   const loading = Boolean(liveDeploymentConfigured && selectedBoardId && (!selected || selected.requestedAt !== blockNumber));
-  const listing = selected?.listing ? liveMpwListingSummary(selected.listing) : null;
+  const listing = selected?.listing ? liveMpwListingSummary(selected.listing, locale) : null;
   const explorer = xLayer.blockExplorers.default.url;
   const preLaunch = liveDeploymentConfigured && blockNumber === undefined
     ? t("主网开挖状态待核验（可点击右上角进入 ?demo=1 沙盒抢先体验）", "Mainnet mining status is pending verification. Open the judge sandbox (?demo=1) to try fabrication.")

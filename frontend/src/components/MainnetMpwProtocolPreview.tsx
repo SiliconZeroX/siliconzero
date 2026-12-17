@@ -1,22 +1,12 @@
 import { CircuitBoard, FlaskConical, LockKeyhole } from "lucide-react";
 import { useLocale } from "@/lib/locale";
-import { ANNEAL_SECONDS, TIERS } from "@/lib/protocolMath";
+import { rarityNames } from "@/lib/test1Rules";
+import { ANNEAL_SECONDS } from "@/lib/protocolMath";
 import { SectionTitle } from "./ui";
 
-const tierLabels = {
-  standard: "标准 DUV",
-  advanced: "先进 DUV",
-  immersion: "浸没式 DUV",
-  flagship: "旗舰 EUV",
-} as const;
-
 export function MainnetMpwProtocolPreview({ genesisLive }: { genesisLive: boolean }) {
-  const { locale, t } = useLocale();
+  const { t } = useLocale();
   const annealHours = ANNEAL_SECONDS / 3_600;
-  const tiers = (Object.keys(tierLabels) as Array<keyof typeof tierLabels>).map((id) => ({
-    ...TIERS[id],
-    label: t(tierLabels[id], TIERS[id].title),
-  }));
   const exits = [
     {
       label: t("协议内重铸", "In-protocol reforge"),
@@ -43,18 +33,14 @@ export function MainnetMpwProtocolPreview({ genesisLive }: { genesisLive: boolea
   const title = t("MPW 槽位与协议规则", "MPW slots and protocol rules");
   return <section className="surface tool-panel" data-mainnet-mpw-preview aria-label={title}>
     <SectionTitle icon={CircuitBoard} title={title}
-      description={t("以下为创世协议机制预览。主网挂牌与费率以实盘 Registry 读数为准。", "Genesis protocol preview. On-chain offers and fees come from the live Registry above.")} />
+      description={t("初始算力等于 NAND + LATCH。生产槽位由官方稀有度决定，挂牌与费率读取主网登记。", "Initial weight equals NAND + LATCH. Official rarity sets production slots. Listings and fees come from the Registry.")} />
     <div className="space-y-5">
       <div>
-        <h3 className="mb-2 font-semibold">{t("Test1 母板等级", "Test1 motherboard tiers")}</h3>
-        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {tiers.map(({ label, title, slots, yieldBonus, multiplier }) => <li key={title} className="min-w-0 border-t border-slate-700/60 pt-2">
-            <strong className="block text-sm">{label}</strong>
-            {locale === "zh" && <span lang="en" className="block text-xs text-slate-400">{title}</span>}
-            <span className="block text-sm text-cyan-200">{t(`${slots} 个 MPW 槽位`, `${slots} MPW ${slots === 1 ? "slot" : "slots"}`)}</span>
-            <span className="block text-xs text-slate-300">
-              {t(`良率 +${yieldBonus} 个百分点 · 权重 ${multiplier}×`, `+${yieldBonus} pp yield · ${multiplier}× weight`)}
-            </span>
+        <h3 className="mb-2 font-semibold">{t("Test1 官方稀有度与生产槽位", "Official Test1 rarity and production slots")}</h3>
+        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          {rarityNames.map(([zh, en], i) => <li key={en} className="min-w-0 border-t border-slate-700/60 pt-2">
+            <strong className="block text-sm">{t(zh, en)}</strong>
+            <span className="block text-sm text-cyan-200">{t(`${i+1} 个生产槽位`, `${i+1} production ${i ? "slots" : "slot"}`)}</span>
           </li>)}
         </ul>
         <p className="mt-3 text-sm text-slate-300">

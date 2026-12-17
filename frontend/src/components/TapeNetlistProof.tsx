@@ -3,12 +3,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowRight, Binary, CircleCheck, ExternalLink, Search } from "lucide-react";
 import { useLocale } from "@/lib/locale";
-import { genesisHashrate } from "@/lib/protocolMath";
+import { Test1RuleReadout } from "./Test1RuleReadout";
 import { evaluateTapeBeat, hexBytes, NetlistProofError, readTest1Netlist, TEST1_COLLECTION, type NetlistProof } from "@/lib/tapeNetlist";
 import { SectionTitle, shortAddress, Stat } from "./ui";
 
 const patterns = [0x00, 0x55, 0xff] as const;
-const designHashrate = `${genesisHashrate(0, "standard")}–${genesisHashrate(100, "flagship")} H/s`;
 
 type ProofProps = {
   compact?: boolean;
@@ -89,6 +88,8 @@ export function TapeNetlistProof({
     }
   }
 
+  const normalizedId = tokenId.trim().replace(/^#/, "");
+  const previewId = /^\d{1,78}$/.test(normalizedId) ? BigInt(normalizedId) : null;
   const input = proof && new Uint8Array(Math.ceil(proof.netlist.nIn / 8)).fill(patterns[pattern]);
   const lastInput = (proof?.netlist.nIn ?? 0) % 8;
   if (lastInput && input) input[input.length - 1] &= (1 << lastInput) - 1;
@@ -117,9 +118,6 @@ export function TapeNetlistProof({
       title={title ?? t("核验 TapeCode 网表", "Verify a TapeCode netlist")}
       description={description ?? t("从 X Layer 读取 Test1，并用其链上 URI 指向的 TapeRelay 元数据核验网表 SHA-256。", "Read Test1 on X Layer and verify the netlist against the SHA-256 in its linked TapeRelay metadata.")}
     /></div>
-    {compact && <span className="mode-tag test1-design-range mt-3" title={t("协议设计区间，按网表分数与主板档位计算。", "Protocol design range based on netlist score and motherboard tier.")}>
-      {t("首日设计算力", "Day-one design hashrate")} · {designHashrate}
-    </span>}
     <form onSubmit={(event) => void verify(event)} className="mt-3 flex flex-wrap items-end gap-2">
       <label className="field min-w-0 flex-1" htmlFor={inputId}>{t("Test1 编号", "Test1 token ID")}
         <input id={inputId} aria-label={t("Test1 编号", "Test1 token ID")} inputMode="numeric" value={tokenId} placeholder="#421"
@@ -130,6 +128,7 @@ export function TapeNetlistProof({
       </button>
       {!compact && <a className="inline-flex items-center gap-1 py-2 text-sm text-cyan-300" href={`https://web3.okx.com/explorer/xlayer/address/${TEST1_COLLECTION}`} target="_blank" rel="noreferrer">{t("查看合约", "Collection")} <ExternalLink size={13} /></a>}
     </form>
+    {previewId !== null && <Test1RuleReadout tokenId={previewId} proof={proof} />}
     {problem && <p className="mt-3 text-sm text-rose-300" role="alert">{problem}</p>}
     {proof && <div className="mt-3 grid gap-3" aria-live="polite">
       <span className="inline-flex items-center gap-2 text-sm text-emerald-300"><CircleCheck size={15} className="shrink-0" />{t(`网表 SHA-256 已核验 · 区块 ${proof.block}`, `Netlist SHA-256 verified · block ${proof.block}`)}</span>

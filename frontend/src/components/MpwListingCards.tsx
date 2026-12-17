@@ -16,7 +16,7 @@ export function MpwListingTerms({ listing }: { listing: MpwListingSummary }) {
   const { slots, remainingSlots, yieldBonus, feeBps, tierLabel } = listing;
   return <div className="stat-grid two mpw-listing-stats">
     <Stat label={t("等级", "Tier")} value={tierLabel} />
-    <Stat label={t("剩余槽位", "Slots remaining")} value={remainingSlots === null ? t(`待核验 · 共 ${slots}`, `Unverified · ${slots} total`) : `${remainingSlots} / ${slots}`} />
+    <Stat label={t("剩余槽位", "Slots remaining")} value={!slots ? "—" : remainingSlots === null ? t(`待核验 · 共 ${slots}`, `Unverified · ${slots} total`) : `${remainingSlots} / ${slots}`} />
     <Stat label={t("含金率", "SIL backing")} value={<>60% <small className="quiet">{t("开放节点", "open nodes")}</small></>} />
     <Stat label={t("良率增益", "Yield bonus")} value={`+${fmt(yieldBonus)}%`} />
     <Stat label={t("房东抽成", "Landlord share")} value={`${fmt(feeBps / 100)}%`} />

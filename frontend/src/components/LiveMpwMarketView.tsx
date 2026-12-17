@@ -6,23 +6,27 @@ import { liveDeploymentConfigured } from "@/config/prelaunch";
 import { useLocale } from "@/lib/locale";
 import { type LiveMpwListing, type LiveMpwMarketSnapshot, readLiveMpwMarket } from "@/lib/liveMpwMarket";
 import { parseTest1TokenId } from "@/lib/prelaunchClient";
-import { TIERS } from "@/lib/protocolMath";
+import { rarityNames, test1Rules, summarizeActiveBoards } from "@/lib/test1Rules";
 import { mpwRentHref } from "@/lib/workbenchRoute";
 import { MainnetMpwProtocolPreview } from "./MainnetMpwProtocolPreview";
+import { TCT1_ADDRESS } from "@/config/chains";
+import { TEST1_COLLECTION } from "@/lib/tapeNetlist";
 import { formatMpwBoardId, type MpwListingSummary } from "./MpwListingCards";
 import { Empty, fmt, SectionTitle, Stat } from "./ui";
 
 const VISIBLE_LISTINGS = 16;
 
-export function liveMpwListingSummary(listing: LiveMpwListing): MpwListingSummary {
-  const yieldBonus = listing.yieldBps / 100;
-  const tier = Object.values(TIERS).find((candidate) => candidate.slots === listing.slots && candidate.yieldBonus === yieldBonus);
+const canonical = TCT1_ADDRESS.toLowerCase() === TEST1_COLLECTION;
+
+// Display production capacity without converting a preview slot into an on-chain offer.
+export function liveMpwListingSummary(listing: LiveMpwListing, locale: "zh" | "en"): MpwListingSummary {
+  const profile = canonical ? test1Rules(listing.tokenId) : null;
   return {
     tokenId: String(listing.tokenId),
-    tierLabel: tier?.title ?? "Test1",
-    yieldBonus,
-    slots: listing.slots,
-    remainingSlots: listing.availableSlots,
+    tierLabel: profile ? rarityNames[profile.slots - 1][locale === "zh" ? 0 : 1] : "—",
+    yieldBonus: listing.yieldBps / 100,
+    slots: profile?.slots ?? 0,
+    remainingSlots: profile?.slots === listing.slots ? listing.availableSlots : null,
     feeBps: listing.feeBps,
   };
 }
@@ -74,7 +78,8 @@ export function LiveMpwMarketView({ blockNumber, genesisLive = false }: { blockN
     }
   }
 
-  const listed = market?.listings.slice(0, visibleCount).map(liveMpwListingSummary) ?? [];
+  const listed = market?.listings.slice(0, visibleCount).map(row => liveMpwListingSummary(row, locale)) ?? [];
+  const listedTotals = market && canonical ? summarizeActiveBoards(market.listings.map(item => item.tokenId), market.complete) : null;
   const scannedBlock = market?.blockNumber ?? blockNumber;
   const numberLocale = locale === "zh" ? "zh-CN" : "en-US";
   const marketPanel = <section className="surface tool-panel" aria-busy={loading}>
@@ -101,11 +106,11 @@ export function LiveMpwMarketView({ blockNumber, genesisLive = false }: { blockN
         <p className="mpw-live-source quiet">{t("X Layer 核验区块", "Verified at X Layer block")} {scannedBlock?.toLocaleString(numberLocale)} · {t("登记母板", "Registered boards")} {market.registeredCount.toLocaleString(numberLocale)}</p>
         <div className="stat-grid three mt-3" data-market-stats>
           <Stat label={t("开放挂牌", "Open listings")} value={market.complete ? market.listings.length : "—"} />
-          <Stat label={t("挂牌总槽位", "Listed capacity")} value={market.complete ? market.listings.reduce((n, row) => n + row.slots, 0) : "—"} />
-          <Stat label={t("剩余槽位", "Free slots")} value={market.complete && market.occupancy === "verified" ? market.listings.reduce((n, row) => n + (row.availableSlots ?? 0), 0) : "—"} />
+          <Stat label={t("挂牌主板初始算力", "Listed board weight")} value={listedTotals ? `${listedTotals.weight.toLocaleString(numberLocale)} H/s` : "—"} />
+          <Stat label={t("生产槽位", "Production slots")} value={listedTotals?.slots ?? "—"} />
         </div>
         {market.occupancy !== "verified" && <p className="read-only-callout">{market.occupancy === "unconfigured"
-          ? t("流片引擎待接入。当前可发布和查看外租条款。", "The fabrication engine is pending connection. You can publish and inspect rental terms now.")
+          ? t("当前可发布和查看外租条款。生产槽位按官方稀有度计算，可租数量待工坊接入后核验。", "The fabrication engine is pending connection. You can publish and inspect rental terms now.")
           : t("暂时无法核验槽位占用。可继续查看已核验的外租条款。", "Slot occupancy is unavailable. You can still inspect verified rental terms.")}</p>}
         {!market.complete && <p className="read-only-callout" role="status">{t("本次只核实了部分链上状态。可刷新，或按 Test1 编号单独核验。", "Only part of the on-chain state could be verified. Refresh or look up a specific Test1 ID.")}</p>}
         {listed.length > 0 && <div className="mpw-listings-grid">
@@ -116,8 +121,8 @@ export function LiveMpwMarketView({ blockNumber, genesisLive = false }: { blockN
               <span className="mode-tag">{t("已核验挂牌", "Verified listing")}</span>
             </div>
             <div className="stat-grid two mpw-listing-stats">
-              <Stat label={t("等级", "Tier")} value={listing.tierLabel} />
-              <Stat label={t("槽位", "Slots")} value={listing.remainingSlots === null ? t(`共 ${listing.slots} 个 · 占用待核验`, `${listing.slots} total · occupancy unverified`) : `${listing.remainingSlots} / ${listing.slots}`} />
+              <Stat label={t("官方稀有度", "Official rarity")} value={listing.tierLabel} />
+              <Stat label={t("生产槽位", "Production slots")} value={listing.slots || "—"} />
               <Stat label={t("良率增益", "Yield bonus")} value={`+${fmt(listing.yieldBonus)}%`} />
               <Stat label={t("房东抽成", "Landlord share")} value={`${fmt(listing.feeBps / 100)}%`} />
             </div>

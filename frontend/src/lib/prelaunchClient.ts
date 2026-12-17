@@ -131,14 +131,21 @@ export async function readLiveToken(tokenId: bigint, blockNumber: bigint): Promi
     client.readContract({ ...registryContract, functionName: "tierOf" }).catch(() => null),
     client.readContract({ ...registryContract, functionName: "genesisHashrate" }).catch(() => null),
   ]);
-  return liveToken(tokenId, owner, activeHolder, registration, tier, genesisHashrate);
+  const token = liveToken(tokenId, owner, activeHolder, registration, tier, genesisHashrate);
+  if (!token) throw new LiveRegistryError("Inconsistent Test1 registration. Refresh and try again.");
+  return token;
 }
 
-function liveToken(tokenId: bigint, owner: Address, activeHolder: Address, registration: Registration, tier: number | null, genesisHashrate: bigint | null): LiveToken {
+function liveToken(tokenId: bigint, owner: Address, activeHolder: Address, registration: Registration, tier: number | null, genesisHashrate: bigint | null): LiveToken | null {
   const [registeredHolder, , version, , feeBps, , marketOpen] = registration;
+  // All three reads refer to the same block. Contradictory data must never
+  // turn an existing registration into a new softStake prompt.
+  const active = isAddressEqual(owner, registeredHolder);
+  if (owner === zeroAddress || !isAddressEqual(activeHolder, active ? owner : zeroAddress)
+    || (genesisHashrate !== null && (genesisHashrate > 0n) !== active)) return null;
   return {
-    tokenId, owner, registeredHolder, version, active: isAddressEqual(owner, activeHolder) && isAddressEqual(owner, registeredHolder),
-    stale: registeredHolder !== zeroAddress && activeHolder === zeroAddress && !isAddressEqual(owner, registeredHolder),
+    tokenId, owner, registeredHolder, version, active,
+    stale: registeredHolder !== zeroAddress && !active,
     feeBps, marketOpen, tier: tier !== null && tier >= 0 && tier <= 3 ? tier : null, genesisHashrate,
   };
 }
@@ -228,8 +235,9 @@ async function readOwnedRegistrations(owner: Address, registry: Address, ids: bi
       const tier = tiers[index];
       const hashrate = hashrates[index];
       if (holder?.status === "success" && registration?.status === "success") {
-        tokens.push(liveToken(tokenId, owner, holder.result, registration.result,
-          tier?.status === "success" ? tier.result : null, hashrate?.status === "success" ? hashrate.result : null));
+        const token = liveToken(tokenId, owner, holder.result, registration.result,
+          tier?.status === "success" ? tier.result : null, hashrate?.status === "success" ? hashrate.result : null);
+        if (token) tokens.push(token);
       }
     });
   }
