@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 64" stroke-linejoin="round" stroke-linecap="round" fill="none">
+  <defs>
+    <linearGradient id="silica" x2=".8" y2="1">
+      <stop stop-color="#3bb8e4"/><stop offset=".55" stop-color="#134870"/><stop offset="1" stop-color="#0b223e"/>
+    </linearGradient>
+    <linearGradient id="oxide" x2=".9" y2="1">
+      <stop stop-color="#83a1ff"/><stop offset=".42" stop-color="#3753ae"/><stop offset="1" stop-color="#19284a"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#297fb5"/><stop offset=".47" stop-color="#101c40"/><stop offset=".5" stop-color="#94eaff"/><stop offset=".54" stop-color="#2779b1"/><stop offset="1" stop-color="#101938"/>
+    </linearGradient>
+  </defs>
+  <!-- Etched board and verification seal -->
+  <g stroke="#59d6ff">
+    <path d="M6 31l23-13 27 16v5L33 53 6 37z" fill="url(#edge)" stroke-opacity=".62"/>
+    <path d="M6 31l23-13 27 16-23 14z" fill="url(#silica)"/>
+    <path d="M13 31l17-9 20 12-17 10zM18 31l8 5 6-4-8-4M36 33l6 3-6 4" stroke-width="1.4"/>
+    <path d="M17 28V16l14-7 14 7v12L31 36z" fill="#103351" stroke-opacity=".75"/>
+    <path d="M31 9l14 7v12l-14 8z" fill="#23789b"/>
+    <path d="M17 16l14 8 14-8-14 10z" fill="#cffaff"/>
+    <path d="M22 24l3 4 4-4" stroke="#e8feff" stroke-width="2"/>
+    <path d="M6 31l27 17 23-14M31 24v12" stroke="#ccfeff"/>
+    <path d="M7 44l17 10m14 1 15-9" opacity=".5"/>
+  </g>
+  <!-- Translucent mask stack -->
+  <g transform="translate(64 0)" stroke="#83baff">
+    <path d="M5 40l27-15 27 15-27 16z" fill="#162b55" stroke-opacity=".66"/>
+    <path d="M5 31l27-15 27 15-27 16z" fill="url(#oxide)" fill-opacity=".85"/>
+    <path d="M5 21L32 6l27 15-27 16z" fill="url(#oxide)" stroke="#aad7ff"/>
+    <path d="M14 21l18-10 18 10-18 10zM23 16l18 10m-18 0 18-10" stroke="#c9eaff"/>
+    <path d="M5 21v20m54-20v20M32 37v19" stroke-dasharray="2 3"/>
+    <path d="M5 31l27 16 27-16" stroke="#dcf6ff" stroke-width="1.5"/>
+  </g>
+  <!-- Package, pins, die -->
+  <g transform="translate(128 0)" stroke="#78deff">
+    <path d="M3 32l27-16 30 17-27 16z" stroke-width="7" stroke-dasharray="1.5 3"/>
+    <path d="M7 26l24-14 25 14v10L33 50 7 36z" fill="url(#edge)"/>
+    <path d="M7 26l24-14 25 14-23 15z" fill="url(#silica)" stroke="#b3f3ff"/>
+    <path d="M17 23l14-8 15 8v5l-14 8-15-8z" fill="#0d2243"/>
+    <path d="M17 23l14-8 15 8-14 8z" fill="#57bce9" stroke="#d2ffff"/>
+    <path d="M23 23l8-5 9 5-8 5z" fill="#13628b"/>
+    <path d="M32 41v9m-22-4 20 12m7-1 18-10" stroke-opacity=".62"/>
+  </g>
+</svg>
