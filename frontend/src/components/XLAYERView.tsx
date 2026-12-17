@@ -134,8 +134,8 @@ export function XLayerView({ registry, source, wallet, proof, onWalletProof, onV
   </>;
 
   return <LiveRegistryPanel wallet={wallet} registry={registry} onVerifiedProof={onVerifiedProof} onWalletProof={onWalletProof}
-    render={({ assets, verification, network, registryStats, verified }) => <>
-      <MainnetOverview snapshot={registry.snapshot} source={source} connected={!!wallet.connection} verification={verification} microscope={microscope} registryStats={registryStats} verified={verified}>
+    render={({ assets, verification, network }) => <>
+      <MainnetOverview snapshot={registry.snapshot} source={source} connected={!!wallet.connection} verification={verification} microscope={microscope}>
         {assets}
       </MainnetOverview>
       <MainnetDetails>{registryLink}{network}{rewards}</MainnetDetails>

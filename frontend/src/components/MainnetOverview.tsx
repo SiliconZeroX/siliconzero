@@ -7,15 +7,16 @@ import type { LiveSnapshot } from "@/lib/prelaunchClient";
 import { EdaBountyEntry } from "./EdaBountyMarket";
 import { GdsMicroscopeCanvas } from "./GdsMicroscopeCanvas";
 import { ActivationProgress, type ActivationSource } from "./LaunchBanner";
+import { useVerifiedBoardWeight } from "./RegistryInsights";
 import { Metric, SectionTitle } from "./ui";
 
-export function HeroIllustration({ activationCount, source, verified }: { activationCount: bigint | null; source: ActivationSource; verified?: MainnetOverviewProps["verified"] }) {
+export function HeroIllustration({ activationCount, source }: { activationCount: bigint | null; source: ActivationSource }) {
   return <div className="hero-glass">
     <div className="hero-visual" aria-hidden="true">
       <div className="wafer-optic" />
       <div className="hero-euv-line" />
     </div>
-    <ActivationProgress activationCount={activationCount} source={source} verified={verified} />
+    <ActivationProgress activationCount={activationCount} source={source} />
   </div>;
 }
 
@@ -25,14 +26,13 @@ type MainnetOverviewProps = {
   verifyHref?: string;
   connected?: boolean;
   verification?: ReactNode;
-  registryStats?: ReactNode;
-  verified?: { active: number; stale: number; weight?: number };
   microscope?: ReactNode;
   children?: ReactNode;
 };
 
-export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-activation", connected, verification, microscope, registryStats, verified, children }: MainnetOverviewProps) {
+export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-activation", connected, verification, microscope, children }: MainnetOverviewProps) {
   const { locale, t } = useLocale();
+  const boardWeight = useVerifiedBoardWeight(snapshot);
   const numberLocale = locale === "zh" ? "zh-CN" : "en-US";
   const state = snapshot?.genesisState;
   const recordedGenesis = parseGenesisTimestamp(snapshot?.genesisStartTime.toString());
@@ -82,7 +82,7 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
           <a className="button button-secondary" href="?demo=1"><CirclePlay size={17} aria-hidden="true" />{t("体验完整沙盒", "Try the full sandbox")}</a>
         </div>
       </div>
-      <HeroIllustration activationCount={snapshot?.registeredCount ?? null} source={source} verified={verified} />
+      <HeroIllustration activationCount={snapshot?.registeredCount ?? null} source={source} />
     </section>
 
     <nav className="quick-start" aria-labelledby="mainnet-quick-start-title">
@@ -110,7 +110,7 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
           value={snapshot?.registeredCount.toLocaleString(numberLocale) ?? "—"}
           detail={t("Registry 链上计数", "Registry count on X Layer")} />
         <Metric tone="green" icon={Gauge} label={t("主板初始总算力", "Total initial board weight")}
-          value={verified?.weight == null ? "—" : <>{verified.weight.toLocaleString(numberLocale)} <small>H/s</small></>}
+          value={boardWeight == null ? "—" : <>{boardWeight.toLocaleString(numberLocale)} <small>H/s</small></>}
           detail={t("有效登记 · NAND + LATCH", "Active boards · NAND + LATCH")} />
         <Metric tone="amber" icon={Clock3} label={t("创世状态", "Genesis status")}
           value={genesisLabel} detail={genesisDetail} />
@@ -119,7 +119,6 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
       </section>
     </div>
 
-    {registryStats}
     <div className="overview-stage">
       {microscope ?? <GdsMicroscopeCanvas />}
       <aside className="overview-aside">

@@ -12,7 +12,7 @@ import { readCachedWalletIds, saveWalletIds } from "@/lib/walletTest1Cache";
 import { TapeNetlistProof } from "./TapeNetlistProof";
 import { BoardPortfolio, Test1RuleReadout } from "./Test1RuleReadout";
 import { matchesProfile, summarizeActiveBoards, test1Rules } from "@/lib/test1Rules";
-import { BoardHistory, RegistryInsights, useBoardReport, WalletActivity } from "./RegistryInsights";
+import { BoardHistory, WalletActivity } from "./RegistryInsights";
 import type { usePrelaunchWallet } from "./usePrelaunchWallet";
 import { Empty, SectionTitle, shortAddress, Stat } from "./ui";
 
@@ -157,13 +157,11 @@ export function LiveRegistryPanel({ wallet, registry, onVerifiedProof, onWalletP
   registry: ReturnType<typeof useRegistrySnapshot>;
   onVerifiedProof: (proof: NetlistProof) => void;
   onWalletProof?: (proof: NetlistProof | undefined) => void;
-  render: (panels: { assets: ReactNode; verification: ReactNode; network: ReactNode; registryStats: ReactNode;
-    verified?: { active: number; stale: number; weight?: number } }) => ReactNode;
+  render: (panels: { assets: ReactNode; verification: ReactNode; network: ReactNode; }) => ReactNode;
 }) {
   const { locale, t } = useLocale();
   const { connection, current: walletCurrent } = wallet;
   const { snapshot, error, loading, refresh } = registry;
-  const boardStats = useBoardReport(snapshot);
   const account = connection?.account;
   const registryReady = Boolean(snapshot);
   const [lookup, setLookup] = useState<WalletLookup>();
@@ -512,9 +510,5 @@ export function LiveRegistryPanel({ wallet, registry, onVerifiedProof, onWalletP
       {error && <p className="inline-error" role="alert">{t("暂时无法核验主网合约，请刷新 X Layer 重试。", "Mainnet contract verification is temporarily unavailable. Refresh X Layer to retry.")}</p>}
     </section>;
 
-  const syncProgress = Object.values(transactions).filter(tx => tx.action.type === "sync" && tx.account === account)
-    .map(tx => <RegistryProgress key={String(tx.action.tokenId)} transaction={tx} onCheck={() => void checkReceipt()} />);
-  const registryStats = <RegistryInsights {...boardStats} connected={Boolean(account)} disabled={!canWrite}
-    onSync={action => void submit([action])} progress={syncProgress} />;
-  return render({ assets, verification, network, registryStats, verified: boardStats.verified });
+  return render({ assets, verification, network });
 }

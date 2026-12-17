@@ -100,8 +100,8 @@ export function LaunchBanner({ sandbox = false, mainnet }: { sandbox?: boolean; 
   </section>;
 }
 
-export function ActivationProgress({ activationCount, source, verified }: {
-  activationCount: bigint | null; source: ActivationSource; verified?: { active: number; stale: number };
+export function ActivationProgress({ activationCount, source }: {
+  activationCount: bigint | null; source: ActivationSource;
 }) {
   const { t } = useLocale();
   const progress = describeActivationProgress(activationCount);
@@ -109,9 +109,7 @@ export function ActivationProgress({ activationCount, source, verified }: {
   return <section className="launch-progress" aria-labelledby="test1-activation-caption">
     <div className="launch-progress-copy">
       <p id="test1-activation-caption">{t("创世预激活进度", "Genesis activation progress")}</p>
-      <span>{source === "registry" && verified
-        ? t(`登记中有效 ${verified.active} · 待同步 ${verified.stale}`, `${verified.active} active · ${verified.stale} pending sync`)
-        : t(zhStatus, enStatus)}{progress.reached && (source === "registry"
+      <span>{t(zhStatus, enStatus)}{progress.reached && (source === "registry"
           ? t(" · 登记达标", " · registration target reached")
           : t(" · 里程碑已达成", " · milestone reached"))}</span>
     </div>

@@ -1,97 +1,35 @@
-import { ArrowUpRight, ChevronDown, RefreshCw } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowUpRight } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { type Address, zeroAddress } from "viem";
 import { liveDeployment } from "@/config/prelaunch";
 import { useLocale } from "@/lib/locale";
-import { readBoardHistory, readBoardReport, readWalletEvents, type BoardReport } from "@/lib/registryIndex";
+import { readBoardHistory, readBoardReport, readWalletEvents } from "@/lib/registryIndex";
 import type { LiveSnapshot, WalletTest1 } from "@/lib/prelaunchClient";
-import type { RegistryAction } from "@/lib/prelaunchWallet";
 import { shortAddress } from "./ui";
-import { rarityNames } from "@/lib/test1Rules";
 import { TCT1_ADDRESS } from "@/config/chains";
 import { TEST1_COLLECTION } from "@/lib/tapeNetlist";
 
-export function useBoardReport(snapshot?: LiveSnapshot) {
-  const [latest, setLatest] = useState<BoardReport>();
-  const [failed, setFailed] = useState(false);
-  const [revision, setRevision] = useState(0);
+// Keep only the same-block aggregate in overview state. Wallet details belong to the connected account.
+export function useVerifiedBoardWeight(snapshot?: LiveSnapshot) {
+  const [latest, setLatest] = useState<{ blockNumber: bigint; registeredCount: bigint; weight: number }>();
   const blockNumber = snapshot?.blockNumber;
   const registeredCount = snapshot?.registeredCount;
   useEffect(() => {
-    if (!liveDeployment || blockNumber === undefined || registeredCount === undefined) return;
+    if (!liveDeployment || blockNumber === undefined || registeredCount === undefined ||
+        TCT1_ADDRESS.toLowerCase() !== TEST1_COLLECTION) return;
     const controller = new AbortController();
-    setFailed(false);
     void readBoardReport({ registry: liveDeployment.registry, blockNumber, registeredCount }, controller.signal)
-      .then(value => {
+      .then(report => {
         if (controller.signal.aborted) return;
-        setLatest(value);
-        setFailed(!value.complete);
+        const weight = report.complete ? report.rulesPreview?.weight : undefined;
+        setLatest(weight == null ? undefined : { blockNumber: report.blockNumber, registeredCount: report.registeredCount, weight });
       }, () => {
-        if (controller.signal.aborted) return;
-        setFailed(true);
-        setLatest(undefined);
+        if (!controller.signal.aborted) setLatest(undefined);
       });
     return () => controller.abort();
-  }, [blockNumber, registeredCount, revision]);
-  const report = latest?.complete && latest.registeredCount === registeredCount && snapshot ? latest : undefined;
-  const verified = report && report.blockNumber === blockNumber ? {
-    active: report.active, stale: report.stale.length,
-    weight: TCT1_ADDRESS.toLowerCase() === TEST1_COLLECTION ? report.rulesPreview?.weight : undefined,
-  } : undefined;
-  return { report, verified, failed, retry: () => setRevision(n => n + 1) };
-}
-
-export function RegistryInsights({ report, failed, retry, connected, disabled, onSync, progress }: {
-  report?: BoardReport; failed: boolean; retry: () => void; connected: boolean; disabled: boolean;
-  onSync: (action: RegistryAction) => void; progress: ReactNode;
-}) {
-  const { t, locale } = useLocale();
-  const [shown, setShown] = useState(8);
-  const preview = TCT1_ADDRESS.toLowerCase() === TEST1_COLLECTION ? report?.rulesPreview : null;
-  const metrics = [
-    [t("有效母板", "Active boards"), report?.active],
-    [t("转手待同步", "Pending sync"), report?.stale.length],
-    [t("独立持有钱包", "Distinct wallets"), report?.wallets],
-    [t("MPW 挂牌", "MPW listings"), report?.listings.length],
-    [t("生产槽位", "Production slots"), preview?.slots],
-  ] as const;
-  return <section className="border-y border-slate-700/60 py-4" aria-label={t("主网登记核对", "Mainnet registration check")} data-board-stats>
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="font-semibold text-slate-100">{t("有效登记与 MPW 供给", "Active registrations and MPW capacity")}</h2>
-      {report && <span className="text-xs text-slate-400">{t("同区块复核", "Verified at block")} · {report.blockNumber.toLocaleString(locale === "zh" ? "zh-CN" : "en-US")}</span>}
-      {failed && <button type="button" className="button button-secondary" onClick={retry}><RefreshCw size={14}/>{t("重新核对", "Retry")}</button>}
-    </div>
-    <dl className="mt-4 grid min-w-0 grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-      {metrics.map(([label, value], i) => <div key={i}>
-        <dt className="text-sm text-slate-400">{label}</dt>
-        <dd className={`mt-1 font-mono text-2xl font-semibold ${i === 0 ? "text-emerald-300" : i === 1 && value ? "text-amber-200" : "text-slate-100"}`}>{value ?? "—"}</dd>
-      </div>)}
-    </dl>
-    {!report && <p className="quiet mt-3 text-sm" role="status">{failed
-      ? t("本次核对不完整，暂不显示统计。登记与单卡查询仍可使用。", "Incomplete verification. Totals withheld. Registration and single-token lookup remain available.")
-      : t("正在核对登记记录、当前持有人及 MPW 条款…", "Checking registrations, current owners and MPW terms…")}</p>}
-    {preview && <details className="board-network">
-      <summary>
-        {t("官方稀有度分布", "Official rarity distribution")}
-      </summary>
-      <div>{rarityNames.map(([zh, en], i) => <span key={en}>{t(zh, en)} · {i + 1} {t("槽", "slots")} <b>× {preview.byRarity[i]}</b></span>)}</div>
-      <p>{t("按原登记自动计算，转手待同步的卡不计入。生产槽位不代表当前 MPW 可租数量。", "Uses existing registrations and excludes stale transfers. Production slots are distinct from live MPW availability.")}</p>
-    </details>}
-    {report && <details className="mt-3 min-w-0 text-sm">
-      <summary className="cursor-pointer text-cyan-200">{t("登记核对与转手记录", "Registration checks and transfers")}</summary>
-      <p className="quiet my-3">{t("进度条显示 Registry 登记总数。创世前复核要求至少 1,000 张有效登记，并完成全部转手同步。", "The progress bar shows all Registry entries. The pre-launch check requires 1,000 active boards and no unsynced transfers.")}</p>
-      {report.stale.length > 0 && !connected && <a href="#live-test1-activation" className="text-cyan-200">{t("连接钱包后可逐笔同步，需支付网络费。", "Connect a wallet to sync individual records. Network fees apply.")}</a>}
-      {report.stale.slice(0, shown).map(row => <div key={String(row.tokenId)} className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 py-3">
-        <span>Test1 #{String(row.tokenId)} · {t("登记钱包", "Registered")} <span title={row.registered}>{shortAddress(row.registered)}</span> → {t("持有人", "Owner")} <span title={row.owner}>{shortAddress(row.owner)}</span></span>
-        <button type="button" className="button button-secondary" disabled={disabled}
-          onClick={() => onSync({ type: "sync", tokenId: row.tokenId, owner: row.owner, version: row.version })}>
-          {t(`同步 #${row.tokenId}`, `Sync #${row.tokenId}`)}
-        </button>
-      </div>)}
-      {report.stale.length > shown && <button type="button" className="button button-secondary" onClick={() => setShown(n => n + 8)}><ChevronDown size={14} />{t("更多登记", "Show more")}</button>}
-    </details>}
-    {progress}
-  </section>;
+  }, [blockNumber, registeredCount]);
+  return latest && latest.blockNumber === blockNumber && latest.registeredCount === registeredCount
+    ? latest.weight : undefined;
 }
 
 export function WalletActivity({ account, inventory }: { account: Address; inventory: WalletTest1 }) {
