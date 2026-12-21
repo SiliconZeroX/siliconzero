@@ -1,0 +1,69 @@
+.chip-studio {
+  --tint: #83e4f5;
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(190px, 26%) minmax(0, 1fr) minmax(240px, 26%);
+  gap: clamp(22px, 3vw, 56px);
+  padding: clamp(18px, 2vw, 32px) clamp(18px, 2.7vw, 42px);
+  background: radial-gradient(ellipse at 10% 40%, #14314866, transparent 48%), #0a131e;
+  border: 1px solid var(--soft-line);
+  border-radius: 18px;
+  box-shadow: var(--inlay);
+  font-variant-numeric: tabular-nums;
+}
+.chip-studio[data-chip="25-m"] { --tint: #b7bafa; }
+.chip-studio[data-chip="7-s"] { --tint: #ffb57a; }
+.chip-specimen { position: relative; isolation: isolate; display: grid; justify-items: center; gap: 10px; }
+.chip-specimen::before {
+  content: ""; position: absolute; inset: -12px; z-index: -1;
+  background: linear-gradient(#89daf31a 1px, transparent 1px), linear-gradient(90deg,#89daf31a 1px,transparent 1px);
+  background-size: 20px 20px;
+  mask-image: radial-gradient(ellipse,black 55%,transparent 74%);
+}
+.chip-specimen div {
+  width: min(100%, 248px);
+  aspect-ratio: 1; background: center / contain no-repeat;
+  border: 1px solid #95c5ea38; border-radius: 14px; box-shadow: 0 14px 28px #01050960;
+}
+[data-chip="25-s"] .chip-specimen div { background-image: url("./CHIP_25_S.svg"); }
+[data-chip="25-m"] .chip-specimen div { background-image: url("./CHIP_25_M.svg"); }
+[data-chip="7-s"] .chip-specimen div { background-image: url("./CHIP_7_S.svg"); }
+.chip-specimen span, .chip-desk > small { color: #92abc1; font-size: 13px; line-height: 1.55; }
+.chip-eyebrow { font: 600 13px/1.5 "IBM Plex Mono",monospace; letter-spacing: .05em; color: var(--tint); }
+.chip-eyebrow span { padding-inline: 5px; opacity: .55; }
+.chip-brief h2 { font-size: clamp(24px,2.1vw,34px); letter-spacing: -.025em; line-height: 1.22; margin: 7px 0 9px; }
+.chip-studio p { line-height: 1.65; color: #b5c7d8; font-size: 15px; text-wrap: pretty; }
+.chip-presets { display: inline-flex; gap: 3px; margin: 18px 0 20px; padding: 4px; max-width: 100%; background:#060e17; border-radius: 11px; border: 1px solid #b7dffe21; }
+.chip-presets button { padding: 9px clamp(8px,1.2vw,20px); border-radius: 7px; color: #afc2d5; font: 600 14px/1.4 "IBM Plex Mono",monospace; }
+.chip-presets button:hover { color: white; }
+.chip-presets button[aria-pressed=true] { background: color-mix(in srgb,var(--tint) 14%,#07121e); color: var(--tint); box-shadow: var(--inlay); }
+.chip-specs { display: grid; grid-template-columns: 1.12fr 1fr 1fr; gap: 8px; max-width: 500px; }
+.chip-specs span { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 13px; color: #a2bad1; }
+.chip-specs strong { display:block; font: 600 clamp(18px,1.6vw,24px)/1.5 "IBM Plex Mono",monospace; color: #f0f7ff; }
+.chip-specs small { color: var(--tint); font-size: 13px; }
+.chip-desk { padding-left: clamp(18px,2.7vw,42px); border-left: 1px solid var(--soft-line); }
+.chip-desk h3 { margin-bottom: 8px; color: var(--tint); font-size: 17px; }
+.chip-desk .button { width: 100%; margin-top: 18px; }
+.chip-market { display: flex; align-items: center; gap: 6px; margin: 15px 0 12px; color:#c5e6f6; font-weight: 560; font-size: 15px; }
+.chip-market:hover { color: white; }
+@media (max-width: 1030px) {
+  .chip-studio { grid-template-columns: 28% minmax(0,1fr); }
+  .chip-desk { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--soft-line); padding: 18px 0 0; }
+  .chip-desk .button { width: auto; }
+  .chip-market { display: inline-flex; margin-inline: 18px 0; }
+  .chip-desk > small { display: block; margin-top: 8px; }
+}
+@media (max-width: 660px) {
+  .chip-studio { grid-template-columns: minmax(0,1fr); gap: 18px; }
+  .chip-brief { grid-row: 1; }
+  .chip-specimen div { width: 204px; }
+  .chip-presets { width: 100%; }
+  .chip-presets button { flex: 1; padding: 10px 1px; font-size: 12px; }
+  .chip-specs span { font-size: 12px; }
+  .chip-specs svg { display:none; }
+  .chip-desk .button { width: 100%; }
+  .chip-market { display:flex; margin-left:0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chip-presets button, .chip-market { transition: color 180ms ease,background-color 180ms ease; }
+}
