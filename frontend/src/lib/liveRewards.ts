@@ -4,6 +4,8 @@ import { liveDeployment } from "@/config/prelaunch";
 import { fabOccupancyAbi, miningConnectionsAbi, tapeCodeTest1Abi, test1RegistryAbi } from "./abis";
 import { readLiveSnapshot, type LiveSnapshot } from "./prelaunchClient";
 import { switchToXLayer, walletAccount, walletChainId, type WalletConnection } from "./prelaunchWallet";
+import { boardRulesAbi, readVerifiedBoardRules } from "./liveBoardRules";
+import { test1Rules } from "./test1Rules";
 
 const genesisTokenAbi = parseAbi(["function sil() view returns (address)"]);
 const rewardsLinkAbi = parseAbi([
@@ -15,6 +17,9 @@ const tokenAbi = parseAbi([
   "function decimals() view returns (uint8)",
 ]);
 const miningRewardAbi = parseAbi([
+  "function rentPage(uint256 tokenId) view returns (uint256 count, uint256 cursor, uint256 end)",
+  "function RENT_PAGE_SIZE() view returns (uint256)",
+  "function settleBoardRent(uint256 tokenId)",
   "function claimBoard(uint256 tokenId) returns (uint256 amount)",
   "function claimChip(uint256 chipId) returns (uint256 amount)",
   "function claimLiquid() returns (uint256 amount)",
@@ -27,7 +32,7 @@ const externalDividendAbi = parseAbi([
 type RewardPool = { address: Address; silBalance: bigint };
 type ExternalPool = { address: Address; bem: { address: Address; decimals: number } | null };
 type LinkedRewards = {
-  registry: Address; sil: Address; mining: RewardPool; dividends: RewardPool; external: ExternalPool | null;
+  registry: Address; rules: Address; sil: Address; mining: RewardPool; dividends: RewardPool; external: ExternalPool;
   genesisState: LiveSnapshot["genesisState"]; blockNumber: bigint;
 };
 export type RewardPools = LinkedRewards | null;
@@ -35,7 +40,8 @@ export type RewardAction =
   | { kind: "board" | "dividend" | "okb" | "bem"; id: bigint }
   | { kind: "chip"; id: bigint }
   | { kind: "liquid" };
-export type RewardQuote = { amount: bigint; unit: "SIL" | "OKB" | "BEM"; decimals: number; blockNumber: bigint };
+type RentPage = { count: bigint; cursor: bigint; end: bigint };
+export type RewardQuote = { amount: bigint; unit: "SIL" | "OKB" | "BEM"; decimals: number; blockNumber: bigint; rentPage?: RentPage };
 
 const nonzero = (address?: Address): address is Address => Boolean(address && !isAddressEqual(address, zeroAddress));
 const hasCode = (code?: string) => Boolean(code && code !== "0x");
@@ -69,8 +75,10 @@ export async function readLiveRewards(): Promise<RewardPools> {
   const { registry, genesis } = liveDeployment;
   if (!genesis) return null;
   const { blockNumber, genesisState, miningPool, dividendPool, externalDividendPool } = await readLiveSnapshot();
-  if (!nonzero(miningPool) || !nonzero(dividendPool) || isAddressEqual(miningPool, dividendPool)) {
-    throw new Error("The mining and TCT1 dividend pools are not linked.");
+  if (miningPool === zeroAddress) return null;
+  if (!nonzero(miningPool) || !nonzero(dividendPool) || !nonzero(externalDividendPool)
+    || new Set([miningPool, dividendPool, externalDividendPool].map(address => address.toLowerCase())).size !== 3) {
+    throw new Error("The Test1 reward pools are not linked.");
   }
   const [sil, fab] = await Promise.all([
     client.readContract({ address: genesis, abi: genesisTokenAbi, functionName: "sil", blockNumber }),
@@ -82,7 +90,7 @@ export async function readLiveRewards(): Promise<RewardPools> {
   }
   const token = { address: sil, abi: tokenAbi, blockNumber } as const;
   const engine = { address: fab, abi: fabOccupancyAbi, blockNumber } as const;
-  const [silCode, tokenGenesis, tokenDecimals, fabCode, fabBoards, fabMining, fabSil, miningLinked, dividendsLinked, miningBalance, dividendsBalance, external] = await Promise.all([
+  const [silCode, tokenGenesis, tokenDecimals, fabCode, fabBoards, fabMining, fabSil, miningLinked, dividendsLinked, miningBalance, dividendsBalance, external, rules] = await Promise.all([
     client.getCode({ address: sil, blockNumber }),
     client.readContract({ ...token, functionName: "genesis" }),
     client.readContract({ ...token, functionName: "decimals" }),
@@ -94,13 +102,14 @@ export async function readLiveRewards(): Promise<RewardPools> {
     verifyPool(dividendPool, registry, genesis, sil, blockNumber),
     client.readContract({ ...token, functionName: "balanceOf", args: [miningPool] }),
     client.readContract({ ...token, functionName: "balanceOf", args: [dividendPool] }),
-    nonzero(externalDividendPool) ? verifyExternal(externalDividendPool, registry, genesis, sil, blockNumber) : null,
+    verifyExternal(externalDividendPool, registry, genesis, sil, blockNumber),
+    readVerifiedBoardRules(registry, [genesis, fab, miningPool, dividendPool, externalDividendPool], blockNumber),
   ]);
   if (!hasCode(silCode) || !hasCode(fabCode) || tokenDecimals !== 18 || !isAddressEqual(tokenGenesis, genesis)
     || !isAddressEqual(fabBoards, registry) || !isAddressEqual(fabMining, miningPool) || !isAddressEqual(fabSil, sil)
-    || !miningLinked || !dividendsLinked) throw new Error("Reward pool connections could not be verified.");
+    || !miningLinked || !dividendsLinked || !external) throw new Error("Reward pool connections could not be verified.");
   return {
-    registry, sil, genesisState, blockNumber, external,
+    registry, rules, sil, genesisState, blockNumber, external,
     mining: { address: miningPool, silBalance: miningBalance }, dividends: { address: dividendPool, silBalance: dividendsBalance },
   };
 }
@@ -111,10 +120,14 @@ async function requireLiveRewards(action: RewardAction, account: Address) {
   if ("id" in action && (action.id < 0n || action.id >= 1n << 256n)) throw new Error("Invalid token ID.");
   if (action.kind !== "chip" && action.kind !== "liquid") {
     const args = [action.id] as const;
-    const [holder, owner] = await Promise.all([
+    const profile = test1Rules(action.id);
+    if (!profile) throw Error("No eligible Test1 design");
+    const [holder, owner, weight] = await Promise.all([
       client.readContract({ address: pools.registry, abi: test1RegistryAbi, functionName: "activeHolder", args, blockNumber: pools.blockNumber }),
       client.readContract({ address: TCT1_ADDRESS, abi: tapeCodeTest1Abi, functionName: "ownerOf", args, blockNumber: pools.blockNumber }),
+      client.readContract({ address: pools.rules, abi: boardRulesAbi, functionName: "genesisHashrate", args, blockNumber: pools.blockNumber }),
     ]);
+    if (weight !== BigInt(profile.weight) * 10_000n) throw Error("Incorrect Test1 weight");
     if (!isAddressEqual(holder, account) || !isAddressEqual(owner, account)) throw new Error("The wallet is not this Test1's active holder.");
   }
   return pools;
@@ -141,15 +154,34 @@ async function simulateClaim(pools: LinkedRewards, action: RewardAction, account
   return { request, amount };
 }
 
-export async function readLiveRewardQuote(action: RewardAction, account: Address): Promise<RewardQuote> {
-  const pools = await requireLiveRewards(action, account);
-  const { amount } = await simulateClaim(pools, action, account);
-  const unit = action.kind === "okb" ? "OKB" : action.kind === "bem" ? "BEM" : "SIL";
-  const decimals = action.kind === "bem" ? pools.external!.bem!.decimals : 18;
-  return { amount, unit, decimals, blockNumber: pools.blockNumber };
+async function readRentPage(pools: LinkedRewards, tokenId: bigint): Promise<RentPage | undefined> {
+  const contract = { address: pools.mining.address, abi: miningRewardAbi, blockNumber: pools.blockNumber } as const;
+  const [[count, cursor, end], size] = await Promise.all([
+    client.readContract({ ...contract, functionName: "rentPage", args: [tokenId] }),
+    client.readContract({ ...contract, functionName: "RENT_PAGE_SIZE" }),
+  ]);
+  // New rentals join the following sweep. Its last page may end before the current count.
+  if (!size || end > count || end > cursor + size || (count ? end <= cursor : cursor !== 0n)
+    || (cursor === 0n && end !== (size < count ? size : count))) {
+    throw Error("Invalid rent range");
+  }
+  return count > size ? { count, cursor, end } : undefined;
 }
 
-export async function sendLiveRewardClaim(action: RewardAction, connection: WalletConnection, current: () => WalletConnection | null) {
+export async function readLiveRewardQuote(action: RewardAction, account: Address): Promise<RewardQuote> {
+  const pools = await requireLiveRewards(action, account);
+  const [{ amount }, rentPage] = await Promise.all([
+    simulateClaim(pools, action, account),
+    action.kind === "board" ? readRentPage(pools, action.id) : undefined,
+  ]);
+  const unit = action.kind === "okb" ? "OKB" : action.kind === "bem" ? "BEM" : "SIL";
+  const decimals = action.kind === "bem" ? pools.external!.bem!.decimals : 18;
+  return { amount, unit, decimals, blockNumber: pools.blockNumber, rentPage };
+}
+
+export async function sendLiveRewardClaim(
+  action: RewardAction, connection: WalletConnection, current: () => WalletConnection | null, settlePage?: RentPage,
+) {
   const requireCurrentWallet = () => {
     const now = current();
     if (!now || now.provider !== connection.provider || !isAddressEqual(now.account, connection.account)) throw new Error("The wallet account changed.");
@@ -157,8 +189,20 @@ export async function sendLiveRewardClaim(action: RewardAction, connection: Wall
   requireCurrentWallet();
   await switchToXLayer(connection.provider);
   const pools = await requireLiveRewards(action, connection.account);
-  const { request, amount } = await simulateClaim(pools, action, connection.account);
-  if (amount === 0n) throw new Error("No reward is currently claimable.");
+  const claim = await simulateClaim(pools, action, connection.account);
+  let request = claim.request;
+  if (settlePage) {
+    // Advancing a zero-value page is a separate, explicit request. Never swap it for a claim.
+    if (action.kind !== "board" || claim.amount !== 0n) throw Error("Review the new quote");
+    const page = await readRentPage(pools, action.id);
+    if (!page || page.count !== settlePage.count || page.cursor !== settlePage.cursor || page.end !== settlePage.end) {
+      throw Error("Rental page changed");
+    }
+    request = { to: pools.mining.address, data: encodeFunctionData({
+      abi: miningRewardAbi, functionName: "settleBoardRent", args: [action.id],
+    }) };
+    await client.call({ ...request, account: connection.account, blockNumber: pools.blockNumber });
+  } else if (claim.amount === 0n) throw new Error("No reward is currently claimable.");
   const [accounts, chain] = await Promise.all([
     connection.provider.request({ method: "eth_accounts" }), connection.provider.request({ method: "eth_chainId" }),
   ]);

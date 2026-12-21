@@ -52,5 +52,6 @@ export const miningConnectionsAbi = parseAbi([
 export const fabOccupancyAbi = parseAbi([
   "function boards() view returns (address)",
   "function mining() view returns (address)",
+  "function mpwInfo(uint256 tokenId) view returns (address holder, uint8 slots, uint16 yieldBps, uint16 feeBps, bool open)",
   "function usedSlots(uint256 tokenId) view returns (uint256)",
 ]);
