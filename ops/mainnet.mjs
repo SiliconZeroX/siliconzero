@@ -30,16 +30,44 @@ export async function verifyTracks(c, blockNumber) {
   return settings;
 }
 
+// An empty receipt list is already a production preflight, not an offline rehearsal.
+export function governanceAddress(configured, production = false) {
+  if (configured === undefined && !production) return deployer;
+  assert.ok(configured && viem.isAddress(configured), 'Set EXTENSION_GOVERNANCE to a valid address');
+  const address = lower(configured);
+  assert.notEqual(address, zeroAddress, 'Zero EXTENSION_GOVERNANCE');
+  if (production) assert.notEqual(address, deployer, 'EXTENSION_GOVERNANCE cannot be the deployer');
+  return address;
+}
+
+export async function verifyGovernance(c, address, blockNumber) {
+  address = governanceAddress(address, true);
+  assert.ok((await c.getCode({address, blockNumber}))?.length > 2, 'Missing governance code');
+  const abi = parseAbi(['function getThreshold() view returns (uint256)', 'function getOwners() view returns (address[])']);
+  const [threshold, owners] = await Promise.all(['getThreshold', 'getOwners'].map(functionName =>
+    c.readContract({address, abi, blockNumber, functionName})));
+  const members = new Set(owners.map(lower));
+  assert.ok(threshold >= 2n && threshold <= BigInt(owners.length), 'Invalid governance threshold');
+  assert.ok(members.size === owners.length && !members.has(zeroAddress) && !members.has(address),
+    'Invalid governance owners');
+  return { threshold, ownerCount: owners.length };
+}
+
 // Rebuild the complete sequence independently of Forge's descriptive fields.
-export function expected(firstNonce, build = artifact) {
+export function expected(firstNonce, build = artifact, configured = process.env.EXTENSION_GOVERNANCE) {
+  const extensionGovernance = governanceAddress(configured);
   const at = names.map((_, n) => createAddress(deployer, firstNonce + BigInt(n)));
   const [executor, genesis, mining, dividends, vault, materials, fab, iris, pareto, bounty] = at;
-  const sil = createAddress(genesis, 1n);
+  const sil = createAddress(genesis, 1n), rules = createAddress(genesis, 2n);
+  const policy = createAddress(materials, 1n), generations = createAddress(materials, 2n);
+  const modules = createAddress(materials, 3n);
+  const chipNFT = createAddress(fab, 1n), exchange = createAddress(fab, 2n);
+  const artwork = createAddress(chipNFT, 1n);
   const args = [
     ['0x182a927119d56008d921126764bf884221b10f59', '0xdf38f24fe153761634be942f9d859f3dba857e95',
       '0xe538905cf8410324e03a5a23c1c177a474d59b2b', bem, deployer],
     [deployer], [genesis, registry, deployer], [sil, registry], [sil, bem, executor, registry, deployer],
-    [genesis, bem, eligibility, vault, mining, 20000000000000000n, 23300000n, deployer],
+    [genesis, bem, eligibility, vault, mining, 20000000000000000n, 23300000n, deployer, extensionGovernance],
     [sil, materials, registry, mining, dividends, bem, vault, quicknet,
       [40000000000000000n, 80000000000000000n], [46600000n, 93200000n], deployer],
     [fab], [fab, router, zeroAddress, deployer], [router, vault],
@@ -59,7 +87,8 @@ export function expected(firstNonce, build = artifact) {
     steps.push({ name, to, input: encodeFunctionData({ abi, functionName: name, args: values }) });
   }
   steps.forEach((s, n) => { s.nonce = firstNonce + BigInt(n); });
-  return { steps, addresses: { executor, genesis, mining, dividends, vault, materials, fab, iris, pareto, bounty, sil } };
+  return { steps, addresses: { executor, genesis, mining, dividends, vault, materials, fab, iris, pareto, bounty,
+    sil, rules, policy, generations, modules, chipNFT, artwork, exchange, extensionGovernance } };
 }
 
 function sameTx(tx, step) {
@@ -71,12 +100,20 @@ function sameTx(tx, step) {
   if (keccak256(tx.input) !== keccak256(step.input)) throw Error('Payload differs for ' + step.name);
 }
 
-export function audit(run, build = artifact) {
+export function audit(run, build = artifact, configured = process.env.EXTENSION_GOVERNANCE) {
   assert.equal(Number(run.chain), 196);
   assert.equal(run.transactions.length, 19);
   assert.deepEqual(run.receipts, []);
   assert.deepEqual(run.pending, []);
-  const review = expected(BigInt(run.transactions[0].transaction.nonce), build);
+  const review = expected(BigInt(run.transactions[0].transaction.nonce), build, configured);
+  const { sil, rules, policy, generations, modules, extensionGovernance, genesis, fab } = review.addresses;
+  const { chipNFT, artwork, exchange } = review.addresses;
+  const internalCreates = {
+    1: [['SILToken', sil], ['Test1BoardRulesV2', rules]],
+    5: [['EconomicPolicy', policy, [extensionGovernance]], ['ProcessGenerations', generations, [extensionGovernance, genesis]]],
+    6: [['SiliconChip', chipNFT], ['ChipArtwork', artwork], ['ChipExchange', exchange, [chipNFT, sil]]],
+    14: [['GameplayModuleRegistry', modules, [extensionGovernance, fab]]],
+  };
   let gas = 0n;
   for (const [i, t] of run.transactions.entries()) {
     const step = review.steps[i];
@@ -86,13 +123,17 @@ export function audit(run, build = artifact) {
     if (step.created) assert.equal(t.contractName, step.name);
     sameTx(t.transaction, step);
     gas += BigInt(t.transaction.gas);
-    assert.equal(t.additionalContracts.length, i === 1 ? 1 : 0);
-    if (i === 1) {
-      const child = t.additionalContracts[0];
-      assert.equal(child.contractName, 'SILToken');
-      assert.equal(lower(child.address), review.addresses.sil);
-      assert.equal(keccak256(child.initCode), keccak256(build('SILToken').bytecode.object));
-    }
+    const children = internalCreates[i] ?? [];
+    assert.equal(t.additionalContracts.length, children.length);
+    children.forEach(([name, address, args], j) => {
+      const child = t.additionalContracts[j];
+      assert.equal(child.transactionType, 'CREATE');
+      assert.equal(child.contractName, name);
+      assert.equal(lower(child.address), address);
+      const { abi, bytecode } = build(name);
+      const init = args ? encodeDeployData({ abi, bytecode:bytecode.object, args }) : bytecode.object;
+      assert.equal(keccak256(child.initCode), keccak256(init), name+' initCode mismatch');
+    });
   }
   return { ...review, gas };
 }
@@ -119,8 +160,29 @@ export async function resume(c, { steps }, hashes) {
   return hashes.length;
 }
 
-export async function verifyStage(c, addresses, done, bound, block) {
-  const { genesis, mining, dividends, vault, fab, iris, materials, executor, pareto, sil, bounty } = addresses;
+// Solidity embeds these constructor addresses in runtime code at every use site.
+// Keep the ABI getter checks below, and verify all repeated occurrences and all other bytes.
+async function verifyChipRuntime(c, blockNumber, build, name, address, expectedAddresses) {
+  const { object, immutableReferences = {} } = build(name).deployedBytecode;
+  const live = await c.getCode({ address, blockNumber });
+  assert.ok(live && live.length > 2 && live.length === object.length, name + ' runtime size mismatch');
+  const code = viem.hexToBytes(live), template = viem.hexToBytes(object);
+  const inputs = Object.values(immutableReferences).map(refs => {
+    const word = code.slice(refs[0].start, refs[0].start + 32);
+    for (const { start, length } of refs) {
+      assert.equal(length, 32, name + ' immutable width mismatch');
+      template.set(word, start);
+    }
+    return viem.bytesToHex(word);
+  });
+  assert.deepEqual(inputs.sort(), expectedAddresses.map(a => viem.padHex(a, { size:32 })).sort(),
+    name + ' constructor addresses mismatch');
+  assert.equal(keccak256(code), keccak256(template), name + ' runtime mismatch');
+}
+
+export async function verifyStage(c, addresses, done, bound, block, build = artifact) {
+  const { genesis, mining, dividends, vault, fab, iris, materials, executor, pareto, sil, bounty, rules } = addresses;
+  const { policy, generations, modules, extensionGovernance } = addresses;
   const { number: blockNumber } = block;
   const links = [
     [registry, 'administrator', deployer], [registry, 'collection', collection],
@@ -128,19 +190,43 @@ export async function verifyStage(c, addresses, done, bound, block) {
     [registry, 'dividendPool', bound ? dividends : zeroAddress], [registry, 'externalDividendPool', bound ? vault : zeroAddress],
     [quicknet, 'fab', done >= 17 ? fab : zeroAddress], [quicknet, 'arena', done >= 18 ? iris : zeroAddress],
   ];
-  if (done >= 2) links.push([genesis, 'sil', sil], [sil, 'genesis', genesis]);
+  if (done >= 2) {
+    links.push([genesis, 'sil', sil], [sil, 'genesis', genesis], [genesis, 'boardRules', rules], [rules, 'REGISTRY', registry]);
+    const runtime = await c.getCode({address: rules, blockNumber});
+    assert.ok(runtime && keccak256(runtime) === keccak256(build('Test1BoardRulesV2').deployedBytecode.object),
+      'Test1 V2 runtime mismatch');
+    if (bound) assert.ok(await c.readContract({address:rules, blockNumber, functionName:'ready',
+      abi:parseAbi(['function ready() view returns (bool)'])}), 'Incomplete Test1 V2 import');
+  }
+  if (done >= 6) links.push([materials, 'policy', policy], [materials, 'generations', generations],
+    [materials, 'modules', done >= 15 ? modules : zeroAddress],
+    [policy, 'governance', extensionGovernance], [generations, 'governance', extensionGovernance],
+    [generations, 'genesis', genesis]);
+  if (done >= 7) {
+    const { chipNFT, artwork, exchange } = addresses;
+    links.push([fab, 'boardRules', rules], [fab, 'policy', policy], [fab, 'generations', generations],
+      [fab, 'chipNFT', chipNFT], [fab, 'exchange', exchange],
+      [chipNFT, 'factory', fab], [chipNFT, 'artwork', artwork],
+      [exchange, 'chips', chipNFT], [exchange, 'currency', sil]);
+    await Promise.all([
+      verifyChipRuntime(c, blockNumber, build, 'SiliconChip', chipNFT, [fab, artwork]),
+      verifyChipRuntime(c, blockNumber, build, 'ChipArtwork', artwork, []),
+      verifyChipRuntime(c, blockNumber, build, 'ChipExchange', exchange, [chipNFT, sil]),
+    ]);
+  }
   if (done >= 11) links.push([genesis, 'launchRegistry', registry]);
   if (done >= 12) links.push([genesis, 'genesisScheduleRelay', materials]);
   if (done >= 13) links.push([genesis, 'miners', mining], [genesis, 'pareto', pareto]);
   if (done >= 14) links.push([mining, 'source', fab]);
-  if (done >= 15) links.push([materials, 'engine', fab], [materials, 'arena', iris]);
+  if (done >= 15) links.push([materials, 'engine', fab], [materials, 'arena', iris],
+    [modules, 'governance', extensionGovernance], [modules, 'fab', fab]);
   if (done >= 16) links.push([fab, 'arena', iris], [fab, 'pareto', pareto], [fab, 'entropy', quicknet],
     [iris, 'fab', fab], [iris, 'boards', registry], [iris, 'dividends', dividends], [iris, 'mining', mining],
     [vault, 'executor', executor], [materials, 'externalVault', vault], [bounty, 'polVault', vault],
     [bounty, 'trackVerifier', router], [pareto, 'verifier', router], [pareto, 'fab', fab], [materials, 'staking', eligibility]);
   if (done >= 19) links.push([executor, 'vault', vault]);
   if (done >= 5) for (const pool of [mining, dividends, vault]) {
-    links.push([pool, 'registry', registry], [pool, 'genesis', genesis], [pool, 'sil', sil]);
+    links.push([pool, 'registry', registry], [pool, 'genesis', genesis], [pool, 'sil', sil], [pool, 'boardRules', rules]);
   }
   if (done >= 2) {
     const abi = parseAbi(['function genesisStartTime() view returns (uint256)', 'function genesisLocked() view returns (bool)',
@@ -156,12 +242,24 @@ export async function verifyStage(c, addresses, done, bound, block) {
   assert.equal((await c.getBlock({ blockNumber })).hash, block.hash, 'Reorg during review');
 }
 
+// A deterministic fingerprint for pre-Genesis revisions. Raw compiler bytecode excludes
+// constructor arguments and nonces, so a different deployer nonce is not a rules edit.
+export function settlementBuild(build = artifact) {
+  const modules = ['Test1BoardRulesV2','GenesisEmissionVault','ActiveHashratePool',
+    'TCT1DividendPool','POLBuybackVault','LithoFabEngine','SiliconMaterials1155',
+    'EconomicPolicy','ProcessGenerations','GameplayModuleRegistry','SiliconChip','ChipArtwork','ChipExchange'];
+  const hashes = Object.fromEntries(modules.map(name => [name, keccak256(build(name).bytecode.object)]));
+  const rulesRuntime = keccak256(build('Test1BoardRulesV2').deployedBytecode.object);
+  return { hashes, rulesRuntime, digest: keccak256(viem.concatHex([...Object.values(hashes), rulesRuntime])) };
+}
+
 export async function snapshot(c, block) {
+  const { lookupTest1Profile } = await import('../frontend/src/data/test1Catalog.ts');
   const blockNumber = block.number;
   const abi = parseAbi(['function registeredCount() view returns (uint256)', 'function activeHolder(uint256) view returns (address)']);
   const count = Number(await c.readContract({ address: registry, abi, functionName: 'registeredCount', blockNumber }));
   const bitmap = Buffer.alloc(1250);
-  let active = 0;
+  let active = 0, eligible = 0;
   for (let i = 0; i < 10000; i += 400) {
     const contracts = Array.from({ length: 400 }, (_, j) =>
       ({ address: registry, abi, functionName:'activeHolder', args:[BigInt(i + j + 1)] }));
@@ -171,14 +269,15 @@ export async function snapshot(c, block) {
     result.forEach((holder, j) => {
       if (lower(holder) !== zeroAddress) {
         ++active;
+        if (lookupTest1Profile(i + j + 1)) ++eligible;
         bitmap[(i+j) >> 3] |= 1 << ((i+j) % 8);
       }
     });
   }
   assert.ok(active <= count);
   assert.equal((await c.getBlock({ blockNumber })).hash, block.hash);
-  const clean = count === active && active >= 1000;
-  return { blockNumber, count, active, stale: count-active, clean, GENESIS_ACTIVE_BITMAP: clean ? '0x'+bitmap.toString('hex') : undefined };
+  const clean = count === active && eligible >= 1000;
+  return { blockNumber, count, active, eligible, stale: count-active, clean, GENESIS_ACTIVE_BITMAP: clean ? '0x'+bitmap.toString('hex') : undefined };
 }
 
 if (import.meta.main) {
@@ -193,24 +292,28 @@ if (import.meta.main) {
     if (!result.clean) process.exitCode = 2;
   } else {
     assert.ok(v.candidate, 'Supply --candidate <Forge dry-run JSON> or --snapshot');
-    const review = audit(read(v.candidate));
-    const { addresses:a, steps, gas } = review;
     if (v.bound) assert.ok(v.receipts, '--bound requires the reviewed 19 receipts');
-    let done, trackSettings;
+    const governance = governanceAddress(process.env.EXTENSION_GOVERNANCE, !!v.receipts);
+    const review = audit(read(v.candidate), artifact, governance);
+    const { addresses:a, steps, gas } = review;
+    let done, trackSettings, governanceCheck;
     if (v.receipts) {
       const c = await connect(v.rpc);
       done = await resume(c, review, read(v.receipts));
       if (v.bound) assert.equal(done, 19);
       const head = await c.getBlock();
+      governanceCheck = await verifyGovernance(c, governance, head.number);
       trackSettings = await verifyTracks(c, head.number);
       await verifyStage(c, a, done, !!v.bound, head);
     }
     const manifest = steps.map(({ name, nonce, to, input })=>({ name, nonce, to, payloadHash:keccak256(input) }));
-    console.log(json({ chain:196, addresses:a, gas, manifest, verifiedReceiptCount:done,
+    console.log(json({ chain:196, addresses:a, gas, manifest, settlementBuild:settlementBuild(), verifiedReceiptCount:done,
+      governancePlaceholder:governance === deployer, governanceCheck,
       nextToReview:done === undefined ? undefined : manifest[done] ?? null, registryCalls:0, genesisActivationCalls:0 }));
     if (v.bound) {
-      const settings = { REGISTRY:registry, TCT1:collection, GENESIS_VAULT:a.genesis, MINING_POOL:a.mining,
+      const settings = { REGISTRY:registry, TCT1:collection, GENESIS_VAULT:a.genesis, BOARD_RULES:a.rules, MINING_POOL:a.mining,
         TCT1_DIVIDEND_POOL:a.dividends, POL_VAULT:a.vault, FAB_ENGINE:a.fab, IRIS_ARENA:a.iris,
+        CHIP_NFT:a.chipNFT, CHIP_ARTWORK:a.artwork, CHIP_EXCHANGE:a.exchange,
         MATERIALS:a.materials, PARETO:a.pareto, SIL:a.sil, BEM:bem, EDA_BOUNTY:a.bounty };
       for (const [name, address] of Object.entries(settings)) console.log('NEXT_PUBLIC_' + name + '_ADDRESS=' + address);
       for (const [name, value] of Object.entries(trackSettings)) console.log('NEXT_PUBLIC_' + name + '=' + value);
