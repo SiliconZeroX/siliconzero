@@ -8,6 +8,7 @@ import "./optical.css";
 import "./module-polish.css";
 import "./test1-boards.css";
 import "./chip-studio.css";
+import "./season.css";
 
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 const siteTitle = "SiliconZero 零硅协议 · Open Silicon Workbench";
