@@ -5,7 +5,7 @@ import { decodeFunctionData, encodeFunctionData, parseAbi } from "viem";
 import { address, argumentsFor, endpoint, print, run, uint } from "./common.mjs";
 
 const chainHash = "52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971";
-const mainnetAdapter = "0x192BD07159f7EaDf83B49dAae23285d50b67a6e0";
+export const mainnetAdapter = "0x192BD07159f7EaDf83B49dAae23285d50b67a6e0";
 const abi = parseAbi([
   "function proveRound(bytes signature, uint64 roundNumber)",
   "function pinRoundAnchor(uint64 roundNumber) returns (bytes32)",
@@ -21,6 +21,14 @@ function encodeRound(round, beacon) {
   const proveRound = encodeFunctionData({ abi, functionName: "proveRound", args: [signature, round] });
   const pinRoundAnchor = encodeFunctionData({ abi, functionName: "pinRoundAnchor", args: [round] });
   return { signature, randomness: `0x${randomness}`, proveRound, pinRoundAnchor };
+}
+
+export async function fetchRound(round, relay) {
+  const url = new URL(`/${chainHash}/public/${round}`, relay);
+  const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) throw new Error(`Quicknet round ${round} is unavailable (HTTP ${response.status}).`);
+  const result = encodeRound(round, await response.json());
+  return result;
 }
 
 async function main() {
@@ -47,16 +55,13 @@ async function main() {
   const round = uint(values.round, "--round", 64, 1n);
   const to = address(values.adapter ?? mainnetAdapter, "--adapter");
   const relay = endpoint(values.relay ?? "https://api.drand.sh", "--relay");
-  const url = new URL(`/${chainHash}/public/${round}`, relay);
-  const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-  if (!response.ok) throw new Error(`Quicknet round ${round} is unavailable (HTTP ${response.status}).`);
-  const result = encodeRound(round, await response.json());
+  const result = await fetchRound(round, relay);
   print({
-    round, chainHash, relay: url.origin, signature: result.signature, randomness: result.randomness,
+    round, chainHash, relay: relay.origin, signature: result.signature, randomness: result.randomness,
     proveRound: { to, data: result.proveRound },
     pinRoundAnchor: { to, data: result.pinRoundAnchor },
     anchorRule: "After a successful proof, read anchorBlock(round). Pin in one of the next 256 blocks after that height.",
   });
 }
 
-await run(main);
+if (import.meta.main) await run(main);
