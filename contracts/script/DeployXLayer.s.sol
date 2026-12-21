@@ -6,6 +6,8 @@ import {VmSafe} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {GenesisEmissionVault} from "../src/GenesisEmissionVault.sol";
 import {TCT1MotherboardRegistry} from "../src/TCT1MotherboardRegistry.sol";
+import {Test1BoardRulesV2} from "../src/Test1BoardRulesV2.sol";
+import {TEST1_DIRECTORY_HASH} from "../src/Test1BoardTable.sol";
 import {TCT1DividendPool} from "../src/TCT1DividendPool.sol";
 import {ActiveHashratePool, IHashrateSource} from "../src/ActiveHashratePool.sol";
 import {SiliconMaterials1155} from "../src/SiliconMaterials1155.sol";
@@ -30,6 +32,11 @@ interface IBindableXLayerEntropy {
     function fab() external view returns (address);
     function arena() external view returns (address);
     function streamActive() external view returns (bool);
+}
+
+interface IExtensionGovernance {
+    function getThreshold() external view returns (uint256);
+    function getOwners() external view returns (address[] memory);
 }
 
 contract DeployXLayer is Script {
@@ -61,6 +68,7 @@ contract DeployXLayer is Script {
         bool bindUniswapV2Pol;
         bool bindEntropy;
         ITapeSwarmAdapter swarm;
+        address extensionGovernance;
     }
 
     struct Parameters {
@@ -113,8 +121,17 @@ contract DeployXLayer is Script {
             );
         }
         _printFrontendEnv(deployment);
+        if (mainnet && adapters.extensionGovernance == deployer) {
+            console2.log("PREVIEW ONLY: governance placeholder. Set and review EXTENSION_GOVERNANCE before deployment.");
+        }
+        _printAddress("EXTENSION_GOVERNANCE", deployment.materials.policy().governance());
+        _printAddress("ECONOMIC_POLICY", address(deployment.materials.policy()));
+        _printAddress("PROCESS_GENERATIONS", address(deployment.materials.generations()));
+        _printAddress("GAMEPLAY_MODULE_REGISTRY", address(deployment.materials.modules()));
         if (mainnet) {
             _checkMainnetTracks(deployment);
+            _printAddress("NEXT_PUBLIC_BOARD_RULES_ADDRESS", address(deployment.genesis.boardRules()));
+            console2.log("Test1 V2 ready for later Registry binding and permissionless import");
             console2.log("Verified EDA and PoAD/IP tracks: PoD-Mul4x6, PoD-AES-SBox");
             _printAddress("NEXT_PUBLIC_MUL_VERIFIER_ADDRESS", MAINNET_MUL_VERIFIER);
             console2.log(string.concat("NEXT_PUBLIC_MUL_VERIFIER_CODE_HASH=", vm.toString(MAINNET_MUL_VERIFIER.codehash)));
@@ -181,7 +198,25 @@ contract DeployXLayer is Script {
         );
     }
 
+    // Interface checks are a deployment guard, not proof of signer independence or wallet implementation.
+    function _checkGovernance(address authority, address deployer) internal view {
+        require(authority != deployer && authority.code.length != 0, "Separate multisig required");
+        uint256 threshold = IExtensionGovernance(authority).getThreshold();
+        address[] memory owners = IExtensionGovernance(authority).getOwners();
+        require(threshold >= 2 && threshold <= owners.length, "Invalid governance threshold");
+        for (uint256 i; i < owners.length; ++i) {
+            require(owners[i] != address(0), "Zero signer");
+            require(owners[i] != authority, "Self signer");
+            for (uint256 j; j < i; ++j) require(owners[i] != owners[j], "Duplicate signer");
+        }
+    }
+
     function _mainnetAdapters(address deployer) internal view returns (Adapters memory a) {
+        a.extensionGovernance = vm.envOr("EXTENSION_GOVERNANCE", deployer);
+        if (
+            a.extensionGovernance != deployer || vm.isContext(VmSafe.ForgeContext.ScriptBroadcast)
+                || vm.isContext(VmSafe.ForgeContext.ScriptResume)
+        ) _checkGovernance(a.extensionGovernance, deployer);
         address registry = vm.envOr("EXISTING_REGISTRY_ADDRESS", address(0));
         require(registry == address(0) || registry == MAINNET_REGISTRY, "Wrong mainnet Registry");
         a.existingRegistry = _mainnetRegistry(deployer);
@@ -315,8 +350,9 @@ contract DeployXLayer is Script {
         d.mining = new ActiveHashratePool(d.genesis, d.boards, admin);
         d.dividends = new TCT1DividendPool(d.genesis.sil(), d.boards);
         d.vault = new POLBuybackVault(d.genesis.sil(), a.bem, a.pol, d.boards, admin);
+        address authority = block.chainid == 196 ? a.extensionGovernance : admin;
         d.materials = new SiliconMaterials1155(
-            d.genesis, a.bem, a.staking, address(d.vault), address(d.mining), p.starterOkb, p.starterBem, admin
+            d.genesis, a.bem, a.staking, address(d.vault), address(d.mining), p.starterOkb, p.starterBem, admin, authority
         );
         d.fab = new LithoFabEngine(
             d.genesis.sil(),
@@ -331,7 +367,23 @@ contract DeployXLayer is Script {
             p.licenseBem,
             admin
         );
+        require(
+            d.fab.chipNFT().factory() == address(d.fab) && address(d.fab.chipNFT().artwork()).code.length > 0
+                && address(d.fab.exchange().chips()) == address(d.fab.chipNFT())
+                && address(d.fab.exchange().currency()) == address(d.genesis.sil()),
+            "Chip ownership wiring incomplete"
+        );
         d.iris = new IRISHuntArena(d.fab);
+        if (block.chainid == 196) {
+            Test1BoardRulesV2 rules = d.genesis.boardRules();
+            require(
+                address(rules).code.length > 0 && rules.REGISTRY() == d.boards
+                    && rules.DIRECTORY_HASH() == TEST1_DIRECTORY_HASH && d.mining.boardRules() == rules
+                    && d.dividends.boardRules() == rules && d.vault.boardRules() == rules
+                    && d.fab.boardRules() == rules && !rules.ready(),
+                "Test1 V2 wiring mismatch"
+            );
+        }
         d.pareto = new PoADParetoAndIP(d.fab, a.pareto, a.swarm, admin);
         if (address(a.bountyVerifier) != address(0)) d.bounty = new EDABountyMarket(a.bountyVerifier, d.vault);
         if (block.chainid == 196) d.genesis.setLaunchRegistry(address(d.boards));
@@ -352,6 +404,14 @@ contract DeployXLayer is Script {
             require(address(executor.vault()) == address(d.vault), "POL vault binding incomplete");
         }
 
+        require(
+            d.materials.policy().governance() == authority && d.materials.policy().version() == 1
+                && d.materials.generations().governance() == authority && d.materials.generations().latest() == 1
+                && d.materials.generations().genesis() == d.genesis && d.fab.policy() == d.materials.policy()
+                && d.fab.generations() == d.materials.generations() && d.materials.modules().fab() == address(d.fab)
+                && d.materials.modules().governance() == authority,
+            "Extension wiring mismatch"
+        );
         _checkNewDeployment(admin, d);
         _checkSettlementBindings(d);
     }

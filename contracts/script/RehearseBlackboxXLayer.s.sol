@@ -132,7 +132,7 @@ contract RehearseBlackboxXLayer is Script {
         stack.mining = new ActiveHashratePool(clock, stack.boards, administrator);
         stack.dividends = new TCT1DividendPool(sil, stack.boards);
         stack.materials = new SiliconMaterials1155(
-            clock, IERC20(address(0)), IBemStaking(address(0)), address(stack.fixture), address(stack.mining), 0, 0, administrator
+            clock, IERC20(address(0)), IBemStaking(address(0)), address(stack.fixture), address(stack.mining), 0, 0, administrator, administrator
         );
         stack.registry = registry;
         stack.entropy = new XLayerTestnetEntropy(registry);

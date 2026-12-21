@@ -3,6 +3,8 @@ pragma solidity 0.8.24;
 
 import {Script, console2} from "forge-std/Script.sol";
 import {GenesisEmissionVault} from "../src/GenesisEmissionVault.sol";
+import {Test1BoardRulesV2} from "../src/Test1BoardRulesV2.sol";
+import {TEST1_DIRECTORY_HASH} from "../src/Test1BoardTable.sol";
 import {TCT1MotherboardRegistry} from "../src/TCT1MotherboardRegistry.sol";
 import {IRISHuntArena} from "../src/IRISHuntArena.sol";
 import {LithoFabEngine} from "../src/LithoFabEngine.sol";
@@ -61,6 +63,11 @@ contract ActivateGenesis is Script {
         IRISHuntArena iris = IRISHuntArena(registry.arena());
         LithoFabEngine fab = iris.fab();
         POLBuybackVault vault = POLBuybackVault(payable(address(registry.externalDividendPool())));
+        Test1BoardRulesV2 rules = genesis.boardRules();
+        if (address(rules).code.length == 0 || rules.REGISTRY() != registry
+            || rules.DIRECTORY_HASH() != TEST1_DIRECTORY_HASH || fab.boardRules() != rules
+            || fab.mining().boardRules() != rules || fab.dividends().boardRules() != rules
+            || vault.boardRules() != rules) revert InvalidWiring();
         if (address(iris.boards()) != REGISTRY || address(iris.genesis()) != address(genesis)
             || address(iris.sil()) != address(genesis.sil()) || fab.arena() != address(iris)
             || address(fab.boards()) != REGISTRY || address(fab.sil()) != address(genesis.sil())
@@ -129,6 +136,10 @@ contract ActivateGenesis is Script {
         }
         _checkBindings(genesis);
         _checkActive(registry, count);
+        Test1BoardRulesV2 rules = genesis.boardRules();
+        (uint256 tracked, uint256 eligible, uint256 weight) = rules.totals();
+        if (!rules.ready() || tracked != count || eligible < genesis.GENESIS_BOARD_MILESTONE()
+            || weight == 0) revert InvalidRegistrationSnapshot();
     }
 
     function _inputs() private view returns (GenesisEmissionVault genesis, address deployer) {
