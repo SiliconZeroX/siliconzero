@@ -191,12 +191,12 @@ contract FixtureVerification is INetlistScore, IBemStaking, IEntropy, IParetoVer
             nft = new FixtureTest1();
             fixtures = new FixtureVerification();
             dex = new FixtureDex(sil);
-            boards = new TCT1MotherboardRegistry(address(nft), fixtures, address(this));
+            _installBoards();
             mining = new ActiveHashratePool(genesis, boards, address(this));
             dividends = new TCT1DividendPool(sil, boards);
             vault = new POLBuybackVault(sil, bem, dex, boards, address(this));
             materials = new SiliconMaterials1155(
-                genesis, bem, fixtures, address(vault), address(mining), STARTER_OKB, STARTER_BEM, address(this)
+                genesis, bem, fixtures, address(vault), address(mining), STARTER_OKB, STARTER_BEM, address(this), address(this)
             );
             genesis.setGenesisScheduleRelay(address(materials));
             fab = new LithoFabEngine(
@@ -248,6 +248,10 @@ contract FixtureVerification is INetlistScore, IBemStaking, IEntropy, IParetoVer
             vm.stopPrank();
         }
 
+        function _installBoards() internal virtual {
+            boards = new TCT1MotherboardRegistry(address(nft), fixtures, address(this));
+        }
+
         function _board(address holder, uint256 tokenId) internal {
             nft.mint(holder, tokenId);
             vm.prank(holder);
@@ -273,6 +277,13 @@ contract FixtureVerification is INetlistScore, IBemStaking, IEntropy, IParetoVer
         {
             vm.startPrank(creator);
             materials.mintGenesisStarterPack{value: STARTER_OKB}(false);
+            if (address(fab.boardRules()) != address(0)) {
+                // S batches reserve a complete lane, including unused gates.
+                uint256[6] memory cells = [uint256(1), 2, 4, 7, 12, 20];
+                for (uint256 i = 4; i < cells[order.node]; ++i) {
+                    materials.buy(1, type(uint256).max, false);
+                }
+            }
             for (uint256 masks = 1; masks < fab.photoMaskCost(order.node); ++masks) {
                 materials.buy(2, type(uint256).max, false);
             }
@@ -287,6 +298,9 @@ contract FixtureVerification is INetlistScore, IBemStaking, IEntropy, IParetoVer
         function _chip(address creator, uint8 node, bool mounted, uint256 tokenId) internal returns (uint256 id) {
             id = _startJob(creator, node, mounted, tokenId, true);
             if (fixtures.requested(id)) fixtures.deliver(id, 0, TEST_AUDIT_SEED);
+            if (address(fab.boardRules()) != address(0)) {
+                vm.warp(vm.getBlockTimestamp() + (node == 5 ? 3 days : node == 4 ? 2 days : 1 days));
+            }
             require(fab.resolveFabrication(id));
         }
     }

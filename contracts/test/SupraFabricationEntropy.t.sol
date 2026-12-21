@@ -96,6 +96,8 @@ contract SupraFabricationEntropyTest is SupraAdapterHarness {
     function setUp() public {
         vm.chainId(1952);
         vm.etch(ROUTER, address(new TestSupraRouter()).code);
+        // etch replaces code only. The mock's first nonce must not inherit the real router's slot 0.
+        vm.store(ROUTER, bytes32(0), bytes32(0));
         vm.etch(DEPOSIT, address(new TestSupraDeposit()).code);
         (entropy, fab, arena) = wire(makeAddr("supra-subscription"));
     }

@@ -55,7 +55,6 @@ contract XLayerPreLaunchRehearsalTest is Test, DeployXLayer, TapMul4x6CircuitFix
         assertEq(IERC20Metadata(BEM).decimals(), 8);
         address holder = registry.collection().ownerOf(TEST1_ID);
         assertNotEq(holder, address(0));
-        emit log_named_address("Fork Test1 #1884 holder", holder);
 
         vm.startPrank(holder);
         registry.softStake(TEST1_ID);
@@ -84,6 +83,87 @@ contract XLayerPreLaunchRehearsalTest is Test, DeployXLayer, TapMul4x6CircuitFix
         _assertNativeAndBemBounties(deployed);
         assertEq(deployed.genesis.releasedEpochs(), 0);
         assertEq(deployed.genesis.sil().balanceOf(address(deployed.genesis)), INITIAL_RESERVE);
+    }
+
+    /// @dev A live registration is read before and after staging the core. No softStake,
+    ///      MPW change, Registry wiring or clock change, even on the fork.
+    function testForkExtensionRespectsExistingRegistration() public {
+        uint256 sample = vm.envOr("EXTENSION_SAMPLE_TEST1", uint256(0));
+        vm.skip(!_hasFork() || block.chainid != 196 || sample == 0, "Set EXTENSION_SAMPLE_TEST1 on a 196 fork");
+        TCT1MotherboardRegistry registry = TCT1MotherboardRegistry(REGISTRY);
+        address holder = registry.activeHolder(sample);
+        assertNotEq(holder, address(0));
+        uint32 version = registry.registrationVersion(sample);
+        uint256 count = registry.registeredCount();
+        (, , uint16 bonus, uint16 rent, bool listed) = registry.mpwInfo(sample);
+
+        Deployment memory d = _deployWithVerifiedAdapters(registry);
+        assertEq(address(d.boards), REGISTRY);
+        assertEq(registry.arena(), address(0));
+        assertEq(address(registry.miningPool()), address(0));
+        assertEq(address(registry.dividendPool()), address(0));
+        assertEq(address(registry.externalDividendPool()), address(0));
+        assertEq(registry.registeredCount(), count);
+        assertEq(registry.registrationVersion(sample), version);
+        (uint16 gates, uint8 capacity) = d.fab.boardRules().profileOf(sample);
+        assertGt(gates, 0);
+        assertGt(capacity, 0);
+        assertLe(capacity, 5);
+        assertEq(d.fab.boardRules().genesisHashrate(sample), uint256(gates) * 10_000);
+        (address landlord, uint8 slots, uint16 y, uint16 fee, bool open) = d.fab.mpwInfo(sample);
+        assertEq(landlord, holder);
+        assertEq(slots, capacity);
+        assertEq(y, bonus);
+        assertEq(fee, rent);
+        assertEq(open, listed);
+        assertFalse(d.fab.boardRules().ready());
+        assertEq(d.genesis.genesisStartTime(), 0);
+        assertEq(d.materials.genesisStartTime(), 0);
+        assertFalse(d.genesis.genesisLocked() || d.materials.genesisLocked());
+        assertEq(d.genesis.releasedEpochs(), 0);
+        assertEq(d.genesis.sil().balanceOf(address(d.genesis)), INITIAL_RESERVE);
+        (uint256 cost, uint64 policyVersion, uint32 rate) = d.fab.quoteGeneration(16, 0, 1);
+        assertEq(cost, 40 ether);
+        assertEq(rate, 10_000);
+        assertEq(policyVersion, 1);
+        LithoFabEngine.Fabrication memory order;
+        order.gates = 16;
+        order.mounted = true;
+        order.motherboard = sample;
+        vm.prank(holder);
+        vm.expectRevert(GenesisEmissionVault.GenesisNotStarted.selector);
+        d.fab.requestGeneration(order, cost, 1, policyVersion);
+        assertEq(d.fab.nextChipId(), 1);
+    }
+
+    function checkAuthority(address authority) external view {
+        _checkGovernance(authority, address(this));
+    }
+
+    function testExtensionSigningThresholdGuard() public {
+        address safe = makeAddr("extension governance interface fixture");
+        vm.expectRevert("Separate multisig required");
+        this.checkAuthority(safe);
+        vm.etch(safe, hex"00");
+        address[] memory owners = new address[](2);
+        owners[0] = makeAddr("signer A");
+        owners[1] = makeAddr("signer B");
+        bytes memory list = abi.encodeWithSignature("getOwners()");
+        bytes memory threshold = abi.encodeWithSignature("getThreshold()");
+        vm.mockCall(safe, list, abi.encode(owners));
+        vm.mockCall(safe, threshold, abi.encode(uint256(1)));
+        vm.expectRevert("Invalid governance threshold");
+        this.checkAuthority(safe);
+        vm.mockCall(safe, threshold, abi.encode(uint256(2)));
+        this.checkAuthority(safe);
+        owners[1] = safe;
+        vm.mockCall(safe, list, abi.encode(owners));
+        vm.expectRevert("Self signer");
+        this.checkAuthority(safe);
+        owners[1] = owners[0];
+        vm.mockCall(safe, list, abi.encode(owners));
+        vm.expectRevert("Duplicate signer");
+        this.checkAuthority(safe);
     }
 
     function _hasFork() private view returns (bool) {
@@ -223,7 +303,7 @@ contract XLayerPreLaunchRehearsalTest is Test, DeployXLayer, TapMul4x6CircuitFix
 
     function _assertPreLaunchFabAndIP(Deployment memory d) private {
         uint256 cost = d.fab.fabricationCost(100, 3);
-        assertEq(cost, 345.6 ether);
+        assertEq(cost, 220 ether);
         assertEq(d.fab.photoMaskCost(3), 2);
         assertEq(d.fab.photoMaskCost(4), 4);
         assertEq(d.fab.photoMaskCost(5), 6);
@@ -237,9 +317,11 @@ contract XLayerPreLaunchRehearsalTest is Test, DeployXLayer, TapMul4x6CircuitFix
         LithoFabEngine.Fabrication memory order;
         order.gates = 100;
         order.node = 3;
+        order.mounted = true;
+        order.motherboard = TEST1_ID;
         vm.startPrank(buyer);
         sil.approve(address(d.fab), cost);
-        vm.expectRevert(abi.encodeWithSelector(IERC20Errors.ERC20InsufficientBalance.selector, buyer, 0, cost));
+        vm.expectRevert(GenesisEmissionVault.GenesisNotStarted.selector);
         d.fab.requestFabrication(order, cost);
         vm.stopPrank();
         assertEq(d.fab.pendingRigCount(), 0);
