@@ -1,0 +1,10 @@
+{
+  "title": "Two-switch game controller",
+  "sponsor": "Demo arcade",
+  "acceptanceContact": "@demo-reviewer",
+  "quotedBudget": "10 demo credits",
+  "inputs": ["left", "right"],
+  "truthTable": "0110",
+  "maxGates": 4,
+  "maxDepth": 3
+}
