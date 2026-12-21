@@ -8,7 +8,6 @@ import {
   buildReferenceNetlist, EDA_ROUTER, EDA_TRACKS, edaDecimals, parseEdaAmount, verifyEdaNetlist,
   type EdaAsset, type EdaDemoAction, type EdaDemoState, type EdaDesign, type EdaTrack,
 } from "@/lib/edaBounty";
-import { pilotHref } from "./ChipStudio";
 import { useLocale } from "@/lib/locale";
 import { SectionTitle } from "./ui";
 
@@ -133,7 +132,6 @@ export function EdaBountyMarket({ demo }: { demo?: DemoProps }) {
     {demo ? <div tabIndex={-1} ref={demoConsole}><BountySimulation {...demo} draft={draft} setDraft={setDraft} /></div> : <section className="surface eda-open-soon">
       <SectionTitle icon={Clock3} title={t("主网悬赏托管待开放", "Mainnet bounty escrow opens with the core engine")}
         description={t("两条验证赛道及其路由已上链。悬赏托管与链上结算将在核心引擎上线时开放。", "Both verifiers and the track router are on-chain. Escrow and settlement will open with the core engine.")} />
-      <a className="button button-secondary" href={pilotHref("eda")}>{t("先锋季 · 试玩设计交付", "Chip pilot · Try design delivery")}</a>
     </section>}
     <Tracks />
     <Mechanism />

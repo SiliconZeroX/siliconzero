@@ -4,7 +4,6 @@ import { ArrowRight, Cpu, FlaskConical, LockKeyhole } from "lucide-react";
 import { useId, useState } from "react";
 import { G01_NODES, g01Preview, type G01Size } from "@/lib/g01Preview";
 import { useLocale } from "@/lib/locale";
-import { pilotHref } from "./ChipStudio";
 import { SectionTitle, Stat } from "./ui";
 
 type MainnetProcessPreviewProps = {
@@ -105,17 +104,13 @@ export function MainnetProcessPreview({
 
     {preLaunch && <p id={lockReasonId} className="read-only-callout">
       <LockKeyhole size={16} aria-hidden="true" />
-      {t("主网流片尚未开放。先锋季用本地点数试产，评委沙盒沿用旧版规则。", "Mainnet fabrication is locked. The pilot uses local points. The judge sandbox uses legacy rules.")}
+      {t("主网流片尚未开放。先锋季沿用真实登记，评委沙盒不结转。", "Fabrication is locked. Your registration carries over. Demo progress does not.")}
     </p>}
     <div className="inline-actions">
       {preLaunch && <button className="button button-secondary" type="button" disabled aria-describedby={lockReasonId}>
         {t("创世启动时开放", "Opens at Genesis launch")}
       </button>}
-      <a className="button button-primary" href={pilotHref("fab", node === 3 ? size : node === 0 && size === "S" ? "A" : undefined)}>
-        {node === 3 || (node === 0 && size === "S")
-          ? t(`试玩 ${spec.nm}nm ${size} 生产`, `Try ${spec.nm}nm ${size} in pilot`)
-          : t("查看先锋季试产配方", "See pilot recipes")} <ArrowRight size={15} aria-hidden="true" />
-      </a>
+      {node < 4 && <a className="button button-primary" href={`#season?node=${node}&size=${size}`}>{t("主网先锋季排产", "Mainnet production")}</a>}
       <a className="button button-secondary" href="?demo=1#litho">
         <FlaskConical size={16} aria-hidden="true" />
         {t("去沙盒试跑流片", "Try sandbox fabrication")} <ArrowRight size={15} aria-hidden="true" />

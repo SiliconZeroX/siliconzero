@@ -22,6 +22,7 @@ import { LithoFabView } from "./LithoFabView";
 import { MainnetModule } from "./MainnetModule";
 import { HeroIllustration } from "./MainnetOverview";
 import { MpwMarketView } from "./MpwMarketView";
+import { MainnetSeason } from "./MainnetSeason";
 import { Navbar } from "./Navbar";
 import { PqcParetoChart } from "./PqcParetoChart";
 import { PqcSwarmView } from "./PqcSwarmView";
@@ -51,6 +52,7 @@ function readLocation() {
     route,
     mainnetAnchor,
     judgeDemo: isExplicitJudgeDemo(search),
+    seasonQuery: query ?? "",
     section: resolveMainnetSection(hash),
     selectedBoardId: readMpwBoardId(hash),
     focusSettlement: section === "litho" && options.get("focus") === "settlement",
@@ -92,11 +94,11 @@ export function Workbench() {
   }, [mainnetAnchor]);
 
   if (location === null) return <main className="workbench" aria-busy="true"><LaunchBanner /><div className="activation-rail"><ActivationProgress activationCount={liveDeploymentConfigured ? null : 0n} source={liveDeploymentConfigured ? "loading" : "unconfigured"} /></div><p role="status">{t("正在打开 SiliconZero…", "Opening SiliconZero…")}</p></main>;
-  if (location.route === "xlayer") return <XLayerWorkbench section={location.section} selectedBoardId={location.selectedBoardId} />;
+  if (location.route === "xlayer") return <XLayerWorkbench query={location.seasonQuery} section={location.section} selectedBoardId={location.selectedBoardId} />;
   return <SandboxWorkbench route={location.route} judgeDemo={location.judgeDemo} selectedBoardId={location.selectedBoardId} focusSettlement={location.focusSettlement} focusProof={location.focusProof} fabPreset={location.fabPreset} />;
 }
 
-function XLayerWorkbench({ section, selectedBoardId }: { section: MainnetSection; selectedBoardId?: string }) {
+function XLayerWorkbench({ section, selectedBoardId, query }: { query:string; section: MainnetSection; selectedBoardId?: string }) {
   const { t } = useLocale();
   const registry = useRegistrySnapshot(liveDeploymentConfigured);
   const wallet = usePrelaunchWallet(false);
@@ -121,7 +123,8 @@ function XLayerWorkbench({ section, selectedBoardId }: { section: MainnetSection
       {section === "overview" && liveDeploymentConfigured && <ProtocolMonitor snapshot={registry.snapshot} />}
       {section === "mpw" && <LiveMpwMarketView blockNumber={registry.snapshot?.blockNumber} genesisLive={registry.snapshot?.genesisState === "live"} />}
       {section === "eda" && <EdaBountyMarket />}
-      {section !== "overview" && section !== "mpw" && section !== "eda" && <MainnetModule key={section} module={section}
+      {section === "season" && <MainnetSeason key={query + account} query={query} wallet={wallet} snapshot={registry.snapshot} />}
+      {section !== "overview" && section !== "mpw" && section !== "eda" && section !== "season" && <MainnetModule key={section} module={section}
         registryOnline={Boolean(registry.snapshot)}
         blockNumber={registry.snapshot?.blockNumber}
         arena={registry.snapshot?.arena}
