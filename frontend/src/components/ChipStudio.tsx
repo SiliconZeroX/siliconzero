@@ -5,11 +5,6 @@ import { useState } from "react";
 import { g01Preview } from "@/lib/g01Preview";
 import { useLocale } from "@/lib/locale";
 
-type PilotTab = "fab" | "market" | "lab" | "eda" | "reports";
-export function pilotHref(tab: PilotTab, recipe?: "A" | "S" | "M") {
-  return `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/season0/${recipe ? "?recipe=" + recipe : ""}#${tab}`;
-}
-
 // Renderer samples from ChipArtwork. Never treat the serials as minted assets.
 const samples = [
   { node: 3, size: "S", art: "25-s" },
@@ -28,9 +23,9 @@ export function ChipStudio() {
       <span>{t("图样预览 · 未铸造", "Sample · Not minted")}</span>
     </div>
     <div className="chip-brief">
-      <div className="chip-eyebrow">G01 <span>/</span> {t("先锋季 · 免钱包试玩", "PILOT · NO WALLET")}</div>
+      <div className="chip-eyebrow">G01 <span>/</span> {t("先锋季 · 主网", "PIONEER · MAINNET")}</div>
       <h2 id="chip-studio-title">{t("经营你的芯片工厂", "Run a chip foundry")}</h2>
-      <p>{t("用一个槽位排产，完工后释放槽位。切换工厂与买家，试试维修、转让和挂牌。", "Queue a chip, free the slot on completion, then switch between maker and buyer to repair, transfer or list it.")}</p>
+      <p>{t("沿用已登记的 Test1。生产占用一个槽位，结算后释放。开源芯片可独立转让、挂牌或交付。", "Use your registered Test1. Each run reserves a slot until settlement. Open chips can be transferred, listed or delivered.")}</p>
       <div className="chip-presets" role="group" aria-label={t("比较子芯片规格", "Compare chip designs")}>
         {samples.map((sample, i) => <button key={sample.art} type="button" aria-pressed={index === i} onClick={() => setIndex(i)}>
           {g01Preview(sample.node, sample.size, 100).nm}nm {sample.size}
@@ -46,12 +41,12 @@ export function ChipStudio() {
       <h3>{chip.open ? t("开源片 · 可转让", "Open · Transferable") : t("黑盒片 · 禁止交易", "Blackbox · Non-tradable")}</h3>
       <p>{chip.open
         ? t("仅活跃且未锁定的开源片可交易，转手不重置日龄。", "Only active, unlocked open chips can trade. Transfers preserve age.")
-        : t("7nm 黑盒仅提供 IRIS 风险演练，无法在先锋季排产。", "Explore 7nm IRIS risks in the practice lab. Pilot production excludes blackbox chips.")}</p>
-      <a className="button button-primary" href={chip.open ? pilotHref("fab", size) : pilotHref("lab")}>
-        {chip.open ? t(`试产 25nm ${size}`, `Try 25nm ${size}`) : t("进入攻防演练", "Try IRIS practice")}<ArrowRight size={16} aria-hidden="true" />
+        : t("首期排产仅支持开源片。查看 7nm 黑盒的 IRIS 审计风险。", "The initial season supports open chips. See the IRIS risks of 7nm blackbox chips.")}</p>
+      <a className="button button-primary" href={chip.open ? "#season?size="+size : "#iris"}>
+        {chip.open ? t(`查看 25nm ${size}`, `View 25nm ${size}`) : t("查看审计机制", "Inspect IRIS rules")}<ArrowRight size={16} aria-hidden="true" />
       </a>
-      <a className="chip-market" href={pilotHref("market")}>{t("芯片交易与代工订单", "Trade chips & place orders")} <ArrowUpRight size={15} aria-hidden="true" /></a>
-      <small>{t("仅本地模拟 · 无真实 SIL 或 NFT", "Local simulation · No real SIL or NFTs")}</small>
+      <a className="chip-market" href="#season?tab=market">{t("芯片交易与代工订单", "Trade chips & place orders")} <ArrowUpRight size={15} aria-hidden="true" /></a>
+      <small>{t("主网结算以链上创世状态为准", "Settlement follows the on-chain Genesis clock")}</small>
     </div>
   </section>;
 }

@@ -127,7 +127,7 @@ export function LiveMpwMarketView({ blockNumber, genesisLive = false }: { blockN
               <Stat label={t("良率增益", "Yield bonus")} value={`+${fmt(listing.yieldBonus)}%`} />
               <Stat label={t("房东抽成", "Landlord share")} value={`${fmt(listing.feeBps / 100)}%`} />
             </div>
-            <a className="button button-secondary mpw-listing-action" href={mpwRentHref(listing.tokenId)}>{t("查看流片条款", "Preview fabrication terms")} <ArrowUpRight size={15} aria-hidden="true" /></a>
+            <a className="button button-secondary mpw-listing-action" href={`#season?mpw=${listing.tokenId}`}>{t("先锋季排产条款", "Pioneer slot terms")} <ArrowUpRight size={15} aria-hidden="true" /></a>
           </article>)}
         </div>}
         {!loading && !error && market.complete && listed.length === 0 && <Empty>{t("当前没有开放外租的 Test1 母板。", "No Test1 motherboards are open for rent at this block.")}</Empty>}

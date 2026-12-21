@@ -34,7 +34,7 @@ node ../ops/mainnet.mjs --candidate broadcast/DeployXLayer.s.sol/196/dry-run/run
 
 预演在分叉内把 Quicknet 接入候选流片合约与 IRIS。Registry 的 `arena`、`miningPool`、`dividendPool` 与 `externalDividendPool` 保持零地址，模拟 Genesis 的 `genesisStartTime` 为 `0`、`genesisLocked` 为 `false`。主网链上的 Quicknet `fab` 与 `arena` 在预演前后均保持零地址。
 
-**后续接线。** 经批准执行核心部署时，逐笔核对 Quicknet 的 `bindFab` 与 `bindArena`。两次绑定不可撤销。先按[运维复核流程](ops/README.md)核对签署对象与中断位置。核心部署实际回执确认后，另行审阅与签署现有 Registry 的一次性 `setArena` 与 `setRewardPools`。完成绑定后，先复核 [V2 权重与生产槽](docs/TEST1_BOARD_RULES.md)，同步失效记录并分批导入存量登记。核对三池、流片和金库指向同一规则合约，确认 `ready()`、有效母板数门槛及登记权重后，创世公示与排程按第④步另行执行。测试网公测与历史阶段 1 预演见 [Quicknet 与分阶段部署验收](docs/SiliconZero-Quicknet-Deployment-Review.md)。
+**后续接线。** 经批准执行核心部署时，逐笔核对 Quicknet 的 `bindFab` 与 `bindArena`。两次绑定不可撤销。先按[运维复核流程](ops/README.md)核对签署对象与中断位置。核心部署实际回执确认后，另行审阅与签署现有 Registry 的一次性 `setArena` 与 `setRewardPools`。完成绑定后，先复核 [V2 权重与生产槽](docs/TEST1_BOARD_RULES.md)，同步失效记录并分批导入存量登记。核对三池、流片和金库指向同一规则合约，确认 `ready()`、有效母板和登记权重后停止。开挖由部署管理员按第④步另行决定。测试网公测与历史阶段 1 预演见 [Quicknet 与分阶段部署验收](docs/SiliconZero-Quicknet-Deployment-Review.md)。
 
 ## ② 把公开变量填入 Vercel
 
@@ -65,21 +65,20 @@ node ../ops/mainnet.mjs --candidate broadcast/DeployXLayer.s.sol/196/dry-run/run
 
 ## ④ 日期确定后，锁定开挖时间
 
-待 Registry 记录达到 1,000 张、有效持有数与记录总数一致后，由①的部署账户用 `announce()` 公示未来的 UTC Unix 秒级时间戳。公示满 48 小时、持有情况重新核实且时间尚未到达时，再用 `run()` 锁定同一时间。修改公示会重计 48 小时。以下命令只读预演，实际公示与排程分别等确认。两次复核都要用各自的新快照，链上本身仍按登记数判断。脚本加严的条件只约束本流程。
+按[先锋季交接](docs/MAINNET_PILOT.md)核对全部回执和绑定，完成 V2 导入，核实至少一张真实有效且有权重的母板。生产脚本还要求同步过户记录并重新生成完整持有人快照。1,000 张仅为展示目标，公示可选，不设固定等待期。部署管理员自行选择未来的 UTC 秒级时间戳。如曾公示，锁定值必须与最近公示一致，变更时先由管理员重新公示。锁定只有一次，锁定后到时自动生效。以下仅作只读检查，实际签名另行决定。
 
 ```powershell
 $env:GENESIS_VAULT_ADDRESS = '<NEXT_PUBLIC_GENESIS_VAULT_ADDRESS 的值>'
 $env:GENESIS_TIMESTAMP = '<已确认的未来 UTC Unix 秒数>'
 function Get-SiliconZeroLaunchSnapshot {
     $snapshot = node ../ops/mainnet.mjs --snapshot | ConvertFrom-Json
-    if ($LASTEXITCODE -ne 0 -or !$snapshot.clean) { throw 'Registry 尚未达标、存在转手待同步或 RPC 失败' }
+    if ($LASTEXITCODE -ne 0 -or !$snapshot.clean) { throw 'Registry 无有效主板、存在转手待同步或 RPC 失败' }
     return $snapshot.GENESIS_ACTIVE_BITMAP
 }
 forge script script/ActivateGenesis.s.sol:ActivateGenesis --sig 'checkBindings()' --rpc-url xlayer_mainnet --sender $env:DEPLOYER_ADDRESS -vvv
 $env:GENESIS_ACTIVE_BITMAP = Get-SiliconZeroLaunchSnapshot
-forge script script/ActivateGenesis.s.sol:ActivateGenesis --sig 'announce()' --rpc-url xlayer_mainnet --sender $env:DEPLOYER_ADDRESS -vvv
-# 第二次演练须等真正的链上公示满 48 小时。
-$env:GENESIS_ACTIVE_BITMAP = Get-SiliconZeroLaunchSnapshot
+# 可选公示预演。若选择公示，正式锁定前请重新获取完整快照。
+# forge script script/ActivateGenesis.s.sol:ActivateGenesis --sig 'announce()' --rpc-url xlayer_mainnet --sender $env:DEPLOYER_ADDRESS -vvv
 forge script script/ActivateGenesis.s.sol:ActivateGenesis --rpc-url xlayer_mainnet --sender $env:DEPLOYER_ADDRESS -vvv
 cast call $env:GENESIS_VAULT_ADDRESS 'genesisStartTime()(uint256)' --rpc-url xlayer_mainnet
 cast call $env:GENESIS_VAULT_ADDRESS 'genesisLocked()(bool)' --rpc-url xlayer_mainnet

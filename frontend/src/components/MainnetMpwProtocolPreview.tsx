@@ -1,5 +1,4 @@
 import { CircuitBoard, FlaskConical, LockKeyhole } from "lucide-react";
-import { pilotHref } from "./ChipStudio";
 import { useLocale } from "@/lib/locale";
 import { rarityNames } from "@/lib/test1Rules";
 import { ANNEAL_SECONDS } from "@/lib/protocolMath";
@@ -74,7 +73,7 @@ export function MainnetMpwProtocolPreview({ genesisLive }: { genesisLive: boolea
         {!genesisLive && <button type="button" className="button button-secondary" disabled>
           <LockKeyhole size={15} aria-hidden="true" />{t("创世启动时开放", "Opens at Genesis launch")}
         </button>}
-          <a className="button button-secondary" href={pilotHref("market")}>{t("试玩芯片交易与代工", "Try trading and foundry orders")}</a>
+          <a className="button button-secondary" href="#season?tab=orders">{t("查看先锋季代工订单", "Pioneer foundry orders")}</a>
         <a className="button button-primary" href="?demo=1#mpw">
           <FlaskConical size={15} aria-hidden="true" />{t("体验 MPW 评委沙盒", "Try MPW in the judge sandbox")}
         </a>

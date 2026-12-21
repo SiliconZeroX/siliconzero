@@ -68,7 +68,12 @@ test('a stale registration blocks the launch snapshot, including noncontiguous I
   const excluded=await snapshot(c,block);
   assert.equal(excluded.active,1000);
   assert.equal(excluded.eligible,999);
-  assert.equal(excluded.GENESIS_ACTIVE_BITMAP,undefined);
+  assert.equal(excluded.GENESIS_ACTIVE_BITMAP.length,2502);
+  c.readContract=async()=>1n;
+  c.multicall=async({contracts})=>contracts.map(({args:[id]})=>id===4692n?deployer:viem.zeroAddress);
+  assert.equal((await snapshot(c,block)).GENESIS_ACTIVE_BITMAP,undefined);
+  c.multicall=async({contracts})=>contracts.map(({args:[id]})=>id===1n?deployer:viem.zeroAddress);
+  assert.ok((await snapshot(c,block)).GENESIS_ACTIVE_BITMAP.startsWith('0x01'));
   c.multicall=async()=>[];
   await assert.rejects(snapshot(c,block));
 });
@@ -291,6 +296,20 @@ test('manifest rejects altered CREATE bytes, child wiring, governance, Registry 
     assert.throws(()=>audit(tampered,stub,governance));
   }
 });
+test('dry-run enforces initcode and runtime budgets for all 18 deployments',()=>{
+  const run=dryRun(governance);
+  const {sizes}=audit(run,stub,governance);
+  assert.equal(Object.keys(sizes).length,18);
+  assert.ok(sizes.LithoFabEngine.initBytes > viem.size(stub('LithoFabEngine').bytecode.object));
+  assert.ok(sizes.ChipExchange.runtimeBytes>0);
+  const oversized=name=>name==='ChipExchange' ? {...stub(name),
+    deployedBytecode:{object:'0x'+'60'.repeat(24577)}} : stub(name);
+  assert.throws(()=>audit(run,oversized,governance),/ChipExchange exceeds runtime/);
+  const nearLimit=name=>name==='LithoFabEngine' ? {...stub(name),
+    bytecode:{object:'0x'+'60'.repeat(49152)}} : stub(name);
+  run.transactions[6].transaction.input=expected(9n,nearLimit,governance).steps[6].input;
+  assert.throws(()=>audit(run,nearLimit,governance),/LithoFabEngine exceeds initcode/);
+});
 test('settlement fingerprint detects changes to any shared rules consumer',()=>{
   const build = changed => name => ({bytecode:{object:name===changed?'0x6061':'0x6060'},deployedBytecode:{object:'0x11'}});
   const base=settlementBuild(build(null));
@@ -302,7 +321,7 @@ test('settlement fingerprint detects changes to any shared rules consumer',()=>{
   for (const name of Object.keys(base.hashes)) assert.notEqual(settlementBuild(build(name)).digest,base.digest);
 });
 test('operations code cannot send transactions or sign requests',()=>{
-  for (const file of ['mainnet','chain','quicknet','test1-index']) {
+  for (const file of ['mainnet','chain','quicknet','test1-index','launch-pilot','chip-ledger']) {
     const text=readFileSync(new URL('./'+file+'.mjs', import.meta.url),'utf8');
     assert.doesNotMatch(text,/eth_send|signTransaction|sendTransaction|sendRawTransaction|writeContract|privateKeyToAccount|createWalletClient/);
   }

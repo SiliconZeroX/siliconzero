@@ -61,8 +61,8 @@ const launchAnnouncements = [
     "Zero-lockup entry: register on-chain with TapeCode-Test1 — your NFT never leaves your wallet",
   ],
   [
-    "正式启动待公布：核心模块已就绪，创世开挖时间将在达到目标后提前 48 小时公示",
-    "Official launch pending: core modules are ready; Genesis time will be announced 48h in advance",
+    "主网先锋季沿用有效登记，开挖时间以链上创世时钟为准",
+    "Active registrations carry over to the mainnet Pioneer season. The on-chain Genesis clock determines launch.",
   ],
 ] as const;
 
@@ -117,6 +117,6 @@ export function ActivationProgress({ activationCount, source }: {
     <div className="launch-meter-shell">
       <progress className="launch-progress-meter" aria-label={t("TapeCode-Test1 激活进度", "TapeCode-Test1 activation progress")} aria-valuetext={activationCount === null ? t("登记数量待核验", "Registration count pending verification") : t(`已登记 ${progress.label} / 1,000 张`, `${progress.label} of 1,000 registered`)} max={TEST1_ACTIVATION_TARGET} value={progress.value} />
     </div>
-    <small>{t("零锁仓 · 达标后提前 48 小时公示开挖时间", "Zero lockup · launch announced 48h ahead after reaching the target")}</small>
+    <small>{t("零锁仓 · 登记目标仅供参考，达标不会自动开挖", "Zero lockup · Indicative target only. No automatic launch.")}</small>
   </section>;
 }

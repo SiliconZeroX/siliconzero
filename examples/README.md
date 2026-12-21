@@ -40,6 +40,30 @@ Replace the example round with the one selected by your job. The script fetches 
 
 把示例轮次换成工单预先选定的轮次。脚本从公开 Quicknet 节点拉取签名，并编码 `proveRound(signature, roundNumber)` 与 `pinRoundAnchor(roundNumber)`。凭证上链后读取 `anchorBlock(round)`，在该区块之后的 256 个区块内保存区块哈希。适配器在链上执行 BLS 验签。[drand 公共 API 文档](https://docs.drand.love/developer/API-v2/drand-http-api/)
 
+#### G01 mainnet jobs · 先锋季工单
+
+```sh
+node quicknet-job.mjs --self-test
+node quicknet-job.mjs --job 1
+```
+
+Replace `1` with the chip ID from the factory receipt. Optional flags are `--rpc <HTTPS or local URL>` and `--relay <Quicknet base URL>`. Only chain 196 and the existing Quicknet adapter are accepted. The tool reads the adapter's own factory and arena bindings, checks the job at one block, then simulates the next actionable call with `eth_call`. It never signs, broadcasts, monitors continuously or guarantees inclusion. No candidate call is printed while the job is waiting or unbound. Re-run after every confirmation, including when another participant acts first.
+
+For continuous monitoring and the pre-launch read-only BLS check, see [operations](../ops/README.md).
+
+主备监控与未绑定时的 BLS 验签见[运维手册](../ops/README.md)。把 `1` 换成工厂回执中的芯片编号。工具只读 X Layer 196，自动查找已部署的 Quicknet 适配器所绑定的工厂与竞技场。可用 `--rpc` 和 `--relay` 指定节点。它在同一区块核对工单，只有当前可操作且模拟通过时才打印一笔 `unsigned` 未签名调用。等待或未绑定时无交易数据。工具不会代签、广播或持续轮询。每笔上链后重新运行，其他参与者先推进时也要刷新。
+
+| Step | Action · 操作 |
+|---|---|
+| `await-bindings` | Factory or arena missing. Stop. 工厂或竞技场尚未接入，不能据此推断存在工单。 |
+| `wait-round` → `proveRound` | First Quicknet round at least 60 seconds after ordering. 对应轮次一经发布，任何人均可提交公开签名。以适配器的 BLS 验签为准。 |
+| `wait-anchor` → `pinRoundAnchor` | The target is the proof block + 2. Pin in blocks target + 1 through target + 256 and strictly before the job deadline. 证明交易入块后尽快保存锚点。锚定交易必须在目标块之后 256 块内且早于下单后 24 小时入块。错过无法重选。 |
+| `wait-production` → `resolveFabrication` | Anyone may resolve at `readyAt`. 生产期满后任何人均可推进成功或失败结算。已校准开源片跳过信标。 |
+| `wait-refund` → `cancelUnfulfilled` | An unfulfilled mounted job can be cleared at maturity. 缺失有效随机结果时等到生产期满再取消，款项和材料归原下单人。 |
+| `unknown-job` / `already-closed` | Check the chip ID or final receipt. 请核对编号或最终回执，无需重复提交。 |
+
+**7 nm and 2 nm jobs still have the same 24-hour entropy deadline.** Their 48/72-hour production cycles do not extend it. 同轮次的证明与锚点可共用，各工单仍逐笔判断时间。黑盒生产需 48 或 72 小时，切勿等到完工才提交随机数。
+
 ### 2. IRIS challenge · 公开故障向量挑战
 
 This quick offline reproduction uses a published 7 nm fork fixture and searches a one-candidate range. For a test deployment, set the arena, hunter and chip ID explicitly. Replace `--seed` and `--node` with `--rpc <HTTPS-or-local-RPC>` to read the selected chip. Omit `--start` and `--limit` for a search of up to 20 million candidates starting at zero. The 7 nm and 2 nm thresholds are `2^232` and `2^230`, respectively.

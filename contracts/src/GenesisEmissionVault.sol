@@ -23,8 +23,6 @@ contract GenesisEmissionVault is Ownable, ReentrancyGuard {
     uint256 public constant EPOCH_DURATION = 600;
     uint256 public constant HALVING_EPOCHS = 52_500;
     uint256 public constant FIRST_REWARD = 200 ether;
-    uint256 public constant GENESIS_NOTICE_PERIOD = 48 hours;
-    uint256 public constant GENESIS_BOARD_MILESTONE = 1_000;
 
     SILToken public immutable sil;
     Test1BoardRulesV2 public immutable boardRules;
@@ -67,18 +65,16 @@ contract GenesisEmissionVault is Ownable, ReentrancyGuard {
         }
         if (genesisLocked) revert GenesisAlreadyLocked();
         if (startTime <= block.timestamp) revert InvalidGenesisTime();
-        if (_requiresNotice()) {
-            _checkMilestone();
-            if (announcedGenesisTime != startTime || block.timestamp - genesisAnnouncedAt < GENESIS_NOTICE_PERIOD) {
-                revert GenesisNoticeNotMet();
-            }
-        }
+        if (block.chainid == 196 || address(launchRegistry) != address(0)) _checkRegistry();
+        // A voluntary announcement never starts the clock. Replace a conflicting announcement
+        // explicitly before locking, including when the administrator uses the materials relay.
+        if (announcedGenesisTime != 0 && announcedGenesisTime != startTime) revert GenesisNoticeNotMet();
         genesisStartTime = startTime;
         genesisLocked = true;
         emit GenesisScheduled(startTime);
     }
 
-    /// @notice Bind the already deployed Registry as the source of the launch milestone.
+    /// @notice Bind the already deployed Registry as the source of active board ownership.
     function setLaunchRegistry(address registry) external {
         if (msg.sender != genesisAdministrator) revert OwnableUnauthorizedAccount(msg.sender);
         if (genesisLocked) revert GenesisAlreadyLocked();
@@ -88,31 +84,28 @@ contract GenesisEmissionVault is Ownable, ReentrancyGuard {
         emit GenesisLaunchRegistrySet(registry);
     }
 
-    /// @notice Publish the exact start time. Editing the announcement restarts its public notice period.
+    /// @notice Optionally publish or revise a future timestamp without scheduling any release.
     function announceGenesisStartTime(uint256 startTime) external {
         if (msg.sender != genesisAdministrator) revert OwnableUnauthorizedAccount(msg.sender);
         if (genesisLocked) revert GenesisAlreadyLocked();
-        if (startTime <= block.timestamp + GENESIS_NOTICE_PERIOD) revert InvalidGenesisTime();
-        uint256 count = _checkMilestone();
+        if (startTime <= block.timestamp) revert InvalidGenesisTime();
+        uint256 count = _checkRegistry();
         announcedGenesisTime = startTime;
         genesisAnnouncedAt = block.timestamp;
         emit GenesisAnnounced(startTime, block.timestamp, count);
     }
 
-    function _requiresNotice() private view returns (bool) {
-        return block.chainid == 196 || address(launchRegistry) != address(0);
-    }
-
-    function _checkMilestone() private view returns (uint256 count) {
+    function _checkRegistry() private view returns (uint256 count) {
         if (address(launchRegistry) == address(0)) revert InvalidLaunchRegistry();
         count = launchRegistry.registeredCount();
-        if (count < GENESIS_BOARD_MILESTONE) revert GenesisMilestoneNotMet();
+        if (count == 0) revert GenesisMilestoneNotMet();
         if (block.chainid == 196) {
-            if (!boardRules.ready() || address(boardRules.REGISTRY().miningPool()) != miners) {
+            if (!boardRules.ready() || address(boardRules.REGISTRY().miningPool()) != miners
+                || boardRules.REGISTRY().arena().code.length == 0) {
                 revert InvalidLaunchRegistry();
             }
             (, count,) = boardRules.totals();
-            if (count < GENESIS_BOARD_MILESTONE || !boardRules.hasActiveBoards(GENESIS_BOARD_MILESTONE)) {
+            if (count == 0 || !boardRules.hasActiveBoards(1)) {
                 revert GenesisMilestoneNotMet();
             }
         }

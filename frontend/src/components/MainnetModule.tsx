@@ -180,8 +180,8 @@ function LithoMaterials({ verifiedDesign, wallet, selectedBoardId, genesisLive }
     <div className="grid min-w-0 gap-4">
       <TapeNetlistProof compact initialTokenId={verifiedDesign?.tokenId} onTokenChange={() => setProof(undefined)} onTokenSubmit={() => setProof(undefined)} onVerified={setProof} />
       <FabricationSettlementPreview />
-      {liveFabricationConfigured && <LegacyFabricationNotice />}
-      {liveFabricationConfigured && <LiveFabricationPanel wallet={wallet} proof={proof} selectedBoardId={selectedBoardId} />}
+      {!process.env.NEXT_PUBLIC_CHIP_NFT_ADDRESS && liveFabricationConfigured && <LegacyFabricationNotice />}
+      {!process.env.NEXT_PUBLIC_CHIP_NFT_ADDRESS && liveFabricationConfigured && <LiveFabricationPanel wallet={wallet} proof={proof} selectedBoardId={selectedBoardId} />}
       {liveMaterialsConfigured && <LiveMaterialsPanel wallet={wallet} />}
     </div>
   </div>;

@@ -1,5 +1,5 @@
 const sandboxRoutes = ["overview", "litho", "iris", "pqc", "mpw", "eda"] as const;
-const mainnetSections = [...sandboxRoutes, "ip"] as const;
+const mainnetSections = [...sandboxRoutes, "ip", "season"] as const;
 
 export type SandboxRoute = typeof sandboxRoutes[number];
 export type WorkbenchRoute = SandboxRoute | "xlayer";

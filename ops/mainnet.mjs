@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { bem, collection, connect, contractAddress, deployer, eligibility, json, lower, quicknet, registry, router, viem } from './chain.mjs';
 
@@ -15,15 +16,18 @@ const tracks = [
   ['AES_SBOX', 'PoD-AES-SBox', '0xebd5c1464a4ab6f48c44925112450c01a3fc4249','TapAesSboxVerifier'],
 ];
 
-export async function verifyTracks(c, blockNumber) {
+export async function verifyTracks(c, blockNumber, build = artifact) {
   const settings = {};
+  const runtime = await c.getCode({address:router, blockNumber});
+  assert.equal(keccak256(runtime),keccak256(build('TrackParetoVerifier').deployedBytecode.object),'Track router runtime mismatch');
+  assert.equal(await contractAddress(c, blockNumber, router, 'owner'),deployer,'Track router owner mismatch');
   const abi = parseAbi(['function verifiers(bytes32) view returns (address)']);
   for (const [prefix, track, address, name] of tracks) {
     const current = await c.readContract({address:router, blockNumber, abi, functionName:'verifiers',
       args:[keccak256(viem.stringToHex(track))]});
     assert.equal(lower(current),address);
     const hash = keccak256(await c.getCode({address,blockNumber}));
-    assert.equal(hash,keccak256(artifact(name).deployedBytecode.object),name+' runtime mismatch');
+    assert.equal(hash,keccak256(build(name).deployedBytecode.object),name+' runtime mismatch');
     settings[prefix+'_VERIFIER_ADDRESS']=address;
     settings[prefix+'_VERIFIER_CODE_HASH']=hash;
   }
@@ -100,6 +104,15 @@ function sameTx(tx, step) {
   if (keccak256(tx.input) !== keccak256(step.input)) throw Error('Payload differs for ' + step.name);
 }
 
+// Check actual constructor arguments and internal CREATEs too. A factory can
+// exceed the initcode limit even while its runtime stays below the code limit.
+function checkSize(name, input, runtime) {
+  const initBytes = viem.size(input), runtimeBytes = viem.size(runtime);
+  assert.ok(initBytes > 0 && initBytes <= 49152, name+' exceeds initcode budget');
+  assert.ok(runtimeBytes > 0 && runtimeBytes <= 24576, name+' exceeds runtime code budget');
+  return { initBytes, runtimeBytes };
+}
+
 export function audit(run, build = artifact, configured = process.env.EXTENSION_GOVERNANCE) {
   assert.equal(Number(run.chain), 196);
   assert.equal(run.transactions.length, 19);
@@ -115,6 +128,7 @@ export function audit(run, build = artifact, configured = process.env.EXTENSION_
     14: [['GameplayModuleRegistry', modules, [extensionGovernance, fab]]],
   };
   let gas = 0n;
+  const sizes = {};
   for (const [i, t] of run.transactions.entries()) {
     const step = review.steps[i];
     assert.ok(!t.hash, 'Use a dry-run manifest');
@@ -122,6 +136,7 @@ export function audit(run, build = artifact, configured = process.env.EXTENSION_
     assert.equal(lower(t.contractAddress), step.created ?? step.to);
     if (step.created) assert.equal(t.contractName, step.name);
     sameTx(t.transaction, step);
+    if (step.created) sizes[step.name] = checkSize(step.name, step.input, build(step.name).deployedBytecode.object);
     gas += BigInt(t.transaction.gas);
     const children = internalCreates[i] ?? [];
     assert.equal(t.additionalContracts.length, children.length);
@@ -133,9 +148,10 @@ export function audit(run, build = artifact, configured = process.env.EXTENSION_
       const { abi, bytecode } = build(name);
       const init = args ? encodeDeployData({ abi, bytecode:bytecode.object, args }) : bytecode.object;
       assert.equal(keccak256(child.initCode), keccak256(init), name+' initCode mismatch');
+      sizes[name] = checkSize(name, init, build(name).deployedBytecode.object);
     });
   }
-  return { ...review, gas };
+  return { ...review, gas, sizes };
 }
 
 // Allow no gaps or nonce ambiguity. Pending/replaced transactions require manual investigation.
@@ -276,15 +292,30 @@ export async function snapshot(c, block) {
   }
   assert.ok(active <= count);
   assert.equal((await c.getBlock({ blockNumber })).hash, block.hash);
-  const clean = count === active && eligible >= 1000;
+  const clean = count === active && eligible > 0;
   return { blockNumber, count, active, eligible, stale: count-active, clean, GENESIS_ACTIVE_BITMAP: clean ? '0x'+bitmap.toString('hex') : undefined };
 }
 
 if (import.meta.main) {
   const { values:v } = parseArgs({ options: {
     candidate:{type:'string'}, receipts:{type:'string'}, rpc:{type:'string'}, bound:{type:'boolean'}, snapshot:{type:'boolean'},
+    pilot:{type:'boolean'}, artifacts:{type:'string'},
   } });
-  if (v.snapshot) {
+  const build = v.artifacts ? name => read(resolve(v.artifacts, name+'.sol', name+'.json')) : artifact;
+  if (v.pilot) {
+    assert.ok(v.candidate && !v.receipts && !v.bound && !v.snapshot, '--pilot accepts an unbound dry-run candidate only');
+    const { pilotPreflight } = await import('./launch-pilot.mjs');
+    const review = audit(read(v.candidate),build);
+    const governance = review.addresses.extensionGovernance;
+    const client = await connect(v.rpc);
+    const head = await client.getBlock();
+    await verifyStage(client, review.addresses, 0, false, head, build);
+    await verifyTracks(client, head.number, build);
+    const multisig = governance === deployer ? null : await verifyGovernance(client, governance, head.number);
+    const result = await pilotPreflight(client, head, review, multisig);
+    console.log(json(result));
+    if (result.step1.blockers.length) process.exitCode = 2;
+  } else if (v.snapshot) {
     assert.ok(!v.candidate && !v.receipts && !v.bound);
     const c = await connect(v.rpc);
     const result = await snapshot(c, await c.getBlock());
@@ -294,21 +325,25 @@ if (import.meta.main) {
     assert.ok(v.candidate, 'Supply --candidate <Forge dry-run JSON> or --snapshot');
     if (v.bound) assert.ok(v.receipts, '--bound requires the reviewed 19 receipts');
     const governance = governanceAddress(process.env.EXTENSION_GOVERNANCE, !!v.receipts);
-    const review = audit(read(v.candidate), artifact, governance);
+    const review = audit(read(v.candidate), build, governance);
     const { addresses:a, steps, gas } = review;
-    let done, trackSettings, governanceCheck;
+    let done, trackSettings, governanceCheck, pilotHandoff;
     if (v.receipts) {
       const c = await connect(v.rpc);
       done = await resume(c, review, read(v.receipts));
       if (v.bound) assert.equal(done, 19);
       const head = await c.getBlock();
       governanceCheck = await verifyGovernance(c, governance, head.number);
-      trackSettings = await verifyTracks(c, head.number);
-      await verifyStage(c, a, done, !!v.bound, head);
+      trackSettings = await verifyTracks(c, head.number, build);
+      await verifyStage(c, a, done, !!v.bound, head, build);
+      if (v.bound) {
+        const { verifyPilotHandoff } = await import('./launch-pilot.mjs');
+        pilotHandoff = await verifyPilotHandoff(c, head, a);
+      }
     }
     const manifest = steps.map(({ name, nonce, to, input })=>({ name, nonce, to, payloadHash:keccak256(input) }));
-    console.log(json({ chain:196, addresses:a, gas, manifest, settlementBuild:settlementBuild(), verifiedReceiptCount:done,
-      governancePlaceholder:governance === deployer, governanceCheck,
+    console.log(json({ chain:196, addresses:a, gas, manifest, sizes:review.sizes, settlementBuild:settlementBuild(build), verifiedReceiptCount:done,
+      governancePlaceholder:governance === deployer, governanceCheck, pilotHandoff,
       nextToReview:done === undefined ? undefined : manifest[done] ?? null, registryCalls:0, genesisActivationCalls:0 }));
     if (v.bound) {
       const settings = { REGISTRY:registry, TCT1:collection, GENESIS_VAULT:a.genesis, BOARD_RULES:a.rules, MINING_POOL:a.mining,
