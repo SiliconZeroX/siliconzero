@@ -8,10 +8,13 @@ SiliconZero verifies TapeCode-Test1 circuits on X Layer and turns measured gate 
 | --- | --- |
 | Live Mainnet | [X Layer pre-activation](https://siliconzero.xyz/) |
 | Wallet-free Judge Sandbox | [Open the interactive demo](https://siliconzero.xyz/?demo=1) |
+| Pioneer Season · local simulation | [Fabricate a chip](https://siliconzero.xyz/season0/#fab) · [Trade chips and place orders](https://siliconzero.xyz/season0/#market) |
 | Demo Video | YouTube (primary link pending) · [1080p MP4 mirror (2:43)](https://siliconzero.xyz/SiliconZero-Demo-1080p.mp4) |
 | Whitepaper v1.2 | [Chinese PDF](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.2-ZH.pdf) · [English PDF](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.2-EN.pdf) |
 | Whitepaper v1.0 archive | [Chinese PDF](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.0-ZH.pdf) · [English PDF](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.0-EN.pdf) |
 | EDA Bounties | [Mainnet verifier tracks](https://siliconzero.xyz/#eda) · [Wallet-free bounty demo](https://siliconzero.xyz/?demo=1#eda) |
+
+**Try Pioneer Season.** Start a 25nm S order in the factory, advance one simulated day and list the finished chip. Switch to the buyer account to purchase it and choose a power mode. All three accounts share one browser-local ledger. No wallet, signature or real assets are involved. Points cannot be redeemed for SIL. The [season guide](experiments/season0/README.md) covers transfers, repair and weekly reports.
 
 ## X Layer Mainnet (Chain ID 196) Deployments
 
@@ -36,7 +39,9 @@ The [IRIS difficulty and X Layer randomness review](docs/SiliconZero-IRIS-XLayer
 
 The [Quicknet deployment review](docs/SiliconZero-Quicknet-Deployment-Review.md) records the seven mainnet infrastructure receipts, permissionless beacon and block-hash settlement, and the isolated X Layer testnet beta dry run.
 
-`PreLaunchNetlistScore` is bound immutably to the Registry and returns a fixed 1.0× score (`10_000 bps`). The next core release retains that score and connects the planned reward pools. Differentiated scoring is a separate future integration.
+`PreLaunchNetlistScore` is bound immutably to the Registry and returns a fixed 1.0× score (`10_000 bps`). The [Test1 V2 settlement candidate](docs/TEST1_BOARD_RULES.md) preserves registrations and uses NAND + LATCH for mining and all three dividend assets. Official rarity determines 1–5 concurrent production slots. Each mounted order releases its slot at completion or valid cancellation. The mainnet pools remain unbound.
+
+The [extension architecture](docs/EXTENSIBILITY.md) covers bounded pricing, optional process generations and separately versioned game modules. The [G01 candidate and test report](docs/CHIP_OWNERSHIP.md) describe S/M specifications, timed production and ERC-721 ownership. Transfers settle the previous owner's accrued mining credit and preserve the chip's age, rental terms and remaining recovery rights. The candidate restricts trading to eligible open-process chips. These contracts are undeployed. Pioneer Season uses separate simulation parameters.
 
 ## Architecture & Protocol Highlights
 
@@ -55,6 +60,7 @@ The [Quicknet deployment review](docs/SiliconZero-Quicknet-Deployment-Review.md)
 | [`contracts/test/`](contracts/test/) | Foundry unit and invariant tests |
 | [`contracts/script/`](contracts/script/) | Standalone registry deployment, full-stack deployment and genesis scheduling |
 | [`frontend/`](frontend/) | Next.js static app, public-chain readers, judge sandbox and tests |
+| [`experiments/`](experiments/) | Browser-local Pioneer Season and offline EDA acceptance checks |
 | [`docs/`](docs/) | Whitepaper and hackathon reviewer notes |
 | [`examples/`](examples/) | Read-only and offline developer tools for Quicknet, IRIS and EDA bounties |
 | [`challenges/`](challenges/) | Mul4×6 challenge rules, reproducible benchmark and reviewed public entries |
@@ -91,9 +97,18 @@ npm run dev
 
 Open `http://localhost:3000/?demo=1` to try the sandbox locally. For a mainnet-configured local build, copy [`frontend/env.example`](frontend/env.example) to `frontend/.env.local` to use the public Registry address and creation block shown above. The static production build is in `frontend/out/`.
 
-**Verification.** Use the default Paris profile for the original Registry and the `xlayer196` profile for the deployed infrastructure. The latter compiles for Cancun and runs with Prague execution rules. The [rehearsal notes](ops/README.md) distinguish local tests, historical vectors and live RPC reads. The local review covered 70 frontend tests and 146 Foundry tests across the required profiles and forks.
+**Verification.** Use the default Paris profile for the original Registry and the `xlayer196` profile for the deployed infrastructure. The latter compiles for Cancun and runs with Prague execution rules. The [rehearsal notes](ops/README.md) distinguish local tests, historical vectors and live RPC reads. Run the tests against the current checkout and include the conditional fork suites described in the rehearsal notes.
 
-The mainnet dashboard distinguishes raw Registry entries, current holders and transfers awaiting synchronization. A failed read leaves a metric unavailable. Quicknet job preparation produces unsigned calls only. Mainnet financial actions stay gated by the configured contracts and their Genesis state.
+The mainnet dashboard shows the on-chain registration count and NAND + LATCH weight of active boards. A failed read leaves a metric unavailable. Quicknet job preparation produces unsigned calls only. Mainnet financial actions stay gated by the configured contracts and their Genesis state.
+
+### Offline experiments and operations
+
+Run from the repository root with Node.js 24. The operations checks use the dependencies pinned in `examples/`.
+
+```bash
+npm ci --prefix examples --ignore-scripts
+node --test ops/*.test.mjs experiments/season0/season.test.cjs experiments/eda-acceptance/check.test.mjs
+```
 
 ## AI Agent and Developer Quick Start
 
