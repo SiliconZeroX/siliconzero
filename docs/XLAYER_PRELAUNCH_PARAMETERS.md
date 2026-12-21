@@ -2,6 +2,8 @@
 
 核心部署预演复用已有 Test1 Registry 和五个已部署的阶段 1 合约。预演中创世时间为 `0`，释放纪元和流通释放均为 `0`。主网合约费率由部署脚本固定。DEX 起池预算和执行限制是单独的运营提案。
 
+[可扩展合约候选方案](EXTENSIBILITY.md) 只允许在规定范围内调整后续订单的 SIL 价格。下表的外部费率不受该接口影响。预演未设置 `EXTENSION_GOVERNANCE` 时使用部署地址占位。正式发布前必须另行核对独立多签并用真实地址重跑预演。
+
 ## 固定制程与主网费率
 
 v1.2 固定开放 180nm、130nm、55nm 和 25nm。7nm 和 2nm 始终使用黑盒许可及 IRIS 审计规则。
@@ -42,6 +44,8 @@ X Layer 区块 `78050238` 的 Uniswap V3 池 `0x2ccf8aa17f5df9fb5d51c9de12135a91
 
 ```powershell
 $env:FOUNDRY_PROFILE = 'xlayer196'
+$env:FOUNDRY_DYNAMIC_TEST_LINKING = 'false'
+$env:FOUNDRY_CACHE_PATH = 'cache/xlayer196-plan'
 $env:DEPLOYER_ADDRESS = '0xB83e1B50D38e1eB310e32e382a735371fF48b8aA'
 $env:ALLOW_MAINNET_DEPLOY = 'true'
 $env:ALLOW_CORE_V12_BROADCAST = 'false'
@@ -50,6 +54,10 @@ forge script script/DeployXLayer.s.sol:DeployXLayer --rpc-url xlayer_mainnet --s
 ```
 
 脚本复用既有 Registry、TapeCode-Test1、中立评分器与五个阶段 1 合约，并读取两条已注册赛道。候选交易在分叉内创建并连接核心合约、独立 EDA 悬赏市场和 Uniswap V2 POL 执行器。Quicknet 在分叉中连接候选工厂和 IRIS。Registry 的 Arena、矿池与两个分红池保持未绑定，候选 Genesis 的时间为 `0`、锁为 `false`、释放纪元为 `0`。`setArena`、`setRewardPools` 与 `ActivateGenesis.s.sol` 属于后续各自独立的步骤。[已部署合约地址](../README.md#x-layer-mainnet-chain-id-196-deployments)
+
+**2026-12-21 可扩展核心候选预演。** 固定 X Layer 196 区块 `79,043,540`。10 笔顶层部署、9 笔装配，另有 5 个内部创建（SIL、主板索引、经济策略、工艺代际、玩法目录）。独立复核确认写入 Registry 和激活创世各 0 笔。总估算 `43,752,336 gas`，按 `0.040000001 gwei` 折合约 `0.0017500935 OKB`。治理使用预演占位地址，本清单不可签署。真实多签、报价和区块变化后须重新预演。详见[回归说明](EXTENSIBILITY.md)。
+
+**2026-12-18 Test1 V2 本地预演。** 在主网区块 `78,804,239` 的隔离分叉生成 19 笔候选交易，含 10 笔顶层部署与 9 笔装配。Genesis 在内部创建 SIL 和规则索引。Registry 写入、创世激活和广播均为 0 笔。按本次 `0.040000001 gwei` 费率上限与 `38,751,073 gas` 估算约为 `0.001550042958751073 OKB`。不含以后单独审批的 Registry 设置、失效同步、导入与公示。以上数值只适用于本次编译产物和分叉。重新评审使用[主板规则](TEST1_BOARD_RULES.md)与[运维复核](../ops/README.md)。
 
 **2026-12-10 预演结果。** X Layer 主网区块 `78,146,563` 上通过，生成 19 笔候选交易（10 笔 `CREATE`、9 笔配置调用），其中 Registry 接线与创世激活均为 0 笔，广播回执为 0。总计估算 `30,353,698 gas`，按 `0.040000001 gwei` 为 `0.001214147950353698 OKB`。EDA 悬赏的两条赛道均通过 `trackSupported` 检查，PoAD/IP 两条赛道均已配置参考区间。Quicknet 的流片与 IRIS 绑定发生在分叉内，模拟 Genesis 保持 `genesisStartTime=0`、`genesisLocked=false`、释放纪元 `0`。
 
