@@ -74,6 +74,7 @@ export function LiveRewardsPanel({ wallet }: { wallet: Wallet }) {
   }, [refresh]);
 
   const displayed = selected && connected && isAddressEqual(selected.account, connected.account) && selected.kind === kind && selected.id === id ? selected : undefined;
+  const page = displayed?.quote.rentPage;
   const busy = sending || checking || loading || Boolean(pending);
 
   async function inspect(event: FormEvent) {
@@ -105,13 +106,14 @@ export function LiveRewardsPanel({ wallet }: { wallet: Wallet }) {
   }
 
   async function claim() {
-    if (!connected || !live || !displayed || displayed.quote.amount === 0n || busy || checkingClaim.current || savedClaim()) return;
+    if (!connected || !live || !displayed || (displayed.quote.amount === 0n && !page) || busy || checkingClaim.current || savedClaim()) return;
     checkingClaim.current = true;
     setSending(true);
     setNotice(undefined);
     setCompleted(undefined);
     try {
-      const hash = await sendLiveRewardClaim(displayed.action, connected, () => session.current.mounted ? wallet.current.current : null);
+      const hash = await sendLiveRewardClaim(displayed.action, connected, () => session.current.mounted ? wallet.current.current : null,
+        displayed.quote.amount === 0n ? page : undefined);
       pendingClaim.current = hash;
       saveClaim(hash);
       setPending(hash);
@@ -133,9 +135,9 @@ export function LiveRewardsPanel({ wallet }: { wallet: Wallet }) {
     read: t("无法核验可领取奖励。请检查编号、活跃登记和当前持有人。", "Claimable rewards could not be verified. Check the ID, active registration and current owner."),
     declined: t("钱包请求已拒绝。", "Wallet request declined."),
     walletBusy: t("请在钱包中处理待确认请求。", "Respond to the pending request in your wallet."),
-    submitted: t("领取交易已提交，等待区块确认。", "Claim submitted and awaiting confirmation."),
-    confirmed: t("领取交易已确认。", "Claim confirmed on-chain."),
-    failed: t("领取交易未通过链上校验。请重新核对可领取数额。", "The claim failed its on-chain checks. Check the claimable amount again."),
+    submitted: t("结算交易已提交，等待区块确认。", "Settlement submitted and awaiting confirmation."),
+    confirmed: t("结算交易已确认，可再次核对余额。", "Settlement confirmed. Check your balance again."),
+    failed: t("交易未通过链上校验。请重新核对可领取数额。", "Settlement failed its on-chain checks. Check the claimable amount again."),
   };
   const hash = pending ?? completed;
 
@@ -160,7 +162,7 @@ export function LiveRewardsPanel({ wallet }: { wallet: Wallet }) {
               </div> : <form onSubmit={inspect} className="mt-3 space-y-3">
                 <label className="field" htmlFor="reward-kind">{t("奖励来源", "Reward source")}
                   <select id="reward-kind" value={kind} disabled={busy} onChange={(event) => { setKind(event.target.value as RewardAction["kind"]); setSelected(undefined); setNotice(undefined); }}>
-                    <option value="board">{t("Test1 普通挖矿 · SIL", "Test1 mining · SIL")}</option>
+                    <option value="board">{t("Test1 挖矿与 MPW 租金 · SIL", "Test1 mining and MPW rent · SIL")}</option>
                     <option value="chip">{t("流片芯片挖矿 · SIL", "Fab chip mining · SIL")}</option>
                     <option value="liquid">{t("钱包累计挖矿分成 · SIL", "Wallet mining allocations · SIL")}</option>
                     <option value="dividend">{t("TCT1 分红 · SIL", "TCT1 dividend · SIL")}</option>
@@ -175,11 +177,19 @@ export function LiveRewardsPanel({ wallet }: { wallet: Wallet }) {
                 {displayed && <div className="inner-card" aria-live="polite">
                   <Stat label={t("该区块可领取金额", "Claimable at this block")} value={`${formatUnits(displayed.quote.amount, displayed.quote.decimals)} ${displayed.quote.unit}`} />
                   <p className="quiet my-2 text-xs">{t("核验区块", "Verified block")} {displayed.quote.blockNumber.toLocaleString(locale === "zh" ? "zh-CN" : "en-US")} · {t("签名前重新模拟，需网络 Gas。", "Simulated again before signing. Network gas applies.")}</p>
-                  {displayed.quote.amount > 0n && <button type="button" className="button button-primary" disabled={busy} onClick={() => void claim()}>{t("在 X Layer 领取", "Claim on X Layer")}</button>}
+                  {page && <p className="quiet my-2 text-sm">
+                    {t(`本次结算第 ${page.cursor + 1n}–${page.end} 条租约，共 ${page.count} 条。确认后请再次核对余下租金。`,
+                      `This transaction settles leases ${page.cursor + 1n}–${page.end} of ${page.count}. Check again after confirmation for remaining rent.`)}
+                  </p>}
+                  {displayed.quote.amount > 0n
+                    ? <button type="button" className="button button-primary" disabled={busy} onClick={() => void claim()}>{t("在 X Layer 领取", "Claim on X Layer")}</button>
+                    : page && <button type="button" className="button button-secondary" disabled={busy} onClick={() => void claim()}>
+                      {t("仅结算本页并翻页（不提币，需 Gas）", "Advance rental page (no withdrawal, gas applies)")}
+                    </button>}
                 </div>}
               </form>}
           </>}
-    {hash && <p className="my-2 text-sm"><a className="text-cyan-200" href={`${explorer}/tx/${hash}`} target="_blank" rel="noreferrer" title={hash}>{t("查看领取交易", "View claim transaction")} {shortAddress(hash)} <ArrowUpRight size={13} className="inline" aria-hidden="true" /></a></p>}
+    {hash && <p className="my-2 text-sm"><a className="text-cyan-200" href={`${explorer}/tx/${hash}`} target="_blank" rel="noreferrer" title={hash}>{t("查看结算交易", "View settlement transaction")} {shortAddress(hash)} <ArrowUpRight size={13} className="inline" aria-hidden="true" /></a></p>}
     {pending && <button type="button" className="button button-secondary" disabled={sending} onClick={() => void checkPending()}>{t("检查交易回执", "Check transaction receipt")}</button>}
     {(notice || sending) && <p className="quiet mt-2 text-sm" role="status">{sending ? pending ? notices.submitted : t("正在核验领取资格并等待钱包确认。", "Checking claim eligibility and waiting for wallet approval.") : notice && notices[notice]}</p>}
   </section>;

@@ -1,4 +1,5 @@
 import { CircuitBoard, FlaskConical, LockKeyhole } from "lucide-react";
+import { pilotHref } from "./ChipStudio";
 import { useLocale } from "@/lib/locale";
 import { rarityNames } from "@/lib/test1Rules";
 import { ANNEAL_SECONDS } from "@/lib/protocolMath";
@@ -44,6 +45,9 @@ export function MainnetMpwProtocolPreview({ genesisLive }: { genesisLive: boolea
           </li>)}
         </ul>
         <p className="mt-3 text-sm text-slate-300">
+          {t("每笔挂载工单占用 1 个槽位，流片成功、失败或超时取消后立即释放。芯片挖矿不再占槽。", "Each mounted order uses one slot until success, failure or timeout cancellation. Mining keeps the slot free.")}
+        </p>
+        <p className="mt-3 text-sm text-slate-300">
           {t("房东可设置 10%–15% 的浮动租赁分成，按挂牌约定从承租芯片的挖矿奖励中结算。", "Landlords set a 10%–15% rental share. The agreed rate applies to the rented chip's mining rewards.")}
         </p>
       </div>
@@ -70,6 +74,7 @@ export function MainnetMpwProtocolPreview({ genesisLive }: { genesisLive: boolea
         {!genesisLive && <button type="button" className="button button-secondary" disabled>
           <LockKeyhole size={15} aria-hidden="true" />{t("创世启动时开放", "Opens at Genesis launch")}
         </button>}
+          <a className="button button-secondary" href={pilotHref("market")}>{t("试玩芯片交易与代工", "Try trading and foundry orders")}</a>
         <a className="button button-primary" href="?demo=1#mpw">
           <FlaskConical size={15} aria-hidden="true" />{t("体验 MPW 评委沙盒", "Try MPW in the judge sandbox")}
         </a>

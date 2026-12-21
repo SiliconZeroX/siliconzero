@@ -44,7 +44,7 @@ const modules = {
   litho: {
     icon: Cpu,
     name: ["光刻工坊", "Litho Fab"],
-    description: ["对比六档制程，用已核验的 Test1 网表试算材料和模拟良率。", "Compare six process nodes and estimate materials and simulated yield using a verified Test1 netlist."],
+    description: ["比较六档制程与 S / M 规格，用 Test1 网表核对单路门数上限。", "Compare six nodes and S / M sizes. Check a Test1 netlist against each lane’s gate limit."],
     demoRoute: "litho",
   },
   iris: {
@@ -144,7 +144,7 @@ function RegistrationCheck({ blockNumber, registryOnline }: Pick<MainnetModulePr
 function FabricationSettlementPreview() {
   const { t } = useLocale();
   const allocations = [
-    { name: t("独立流片成功 / 黑盒流片成功", "Successful standalone or blackbox fabrication"), rates: FLOW.standalone },
+    { name: t("黑盒流片成功", "Successful blackbox fabrication"), rates: FLOW.standalone },
     { name: t("开源 MPW 流片成功", "Successful open-silicon MPW fabrication"), rates: FLOW.mounted },
     { name: t("流片失败", "Failed fabrication"), rates: { locked: 0, ...FLOW.failure } },
   ];
@@ -152,7 +152,7 @@ function FabricationSettlementPreview() {
 
   return <section className="surface tool-panel min-w-0">
     <SectionTitle icon={Vault} title={t("流片结算规则", "Fabrication settlement")}
-      description={t("协议规格预览 · 分配比例以基础流片费为基数。", "Protocol preview · Shares of the base fabrication fee.")} />
+      description={t("V2 候选规格 · 按基础流片费分配，所有工单均须挂载 Test1。", "Proposed V2 terms · Shares of the base fab fee. Every order requires a Test1 board.")} />
     <dl className="divide-y divide-slate-700/60 border-y border-slate-700/60">
       {allocations.map(({ name, rates }) => <div key={name} className="py-3">
         <dt className="mb-2 text-sm font-semibold text-slate-100">{name}</dt>
@@ -180,10 +180,16 @@ function LithoMaterials({ verifiedDesign, wallet, selectedBoardId, genesisLive }
     <div className="grid min-w-0 gap-4">
       <TapeNetlistProof compact initialTokenId={verifiedDesign?.tokenId} onTokenChange={() => setProof(undefined)} onTokenSubmit={() => setProof(undefined)} onVerified={setProof} />
       <FabricationSettlementPreview />
+      {liveFabricationConfigured && <LegacyFabricationNotice />}
       {liveFabricationConfigured && <LiveFabricationPanel wallet={wallet} proof={proof} selectedBoardId={selectedBoardId} />}
       {liveMaterialsConfigured && <LiveMaterialsPanel wallet={wallet} />}
     </div>
   </div>;
+}
+
+function LegacyFabricationNotice() {
+  const { t } = useLocale();
+  return <p className="read-only-callout">{t("下方为旧版流片接口，未接入 G01 试算。", "The legacy fabrication interface below does not use the G01 preview.")}</p>;
 }
 
 export function MainnetModule({ module, registryOnline = false, blockNumber, selectedBoardId, genesisLive = false, verifiedDesign, arena, miningPool, wallet }: MainnetModuleProps) {
@@ -219,7 +225,7 @@ export function MainnetModule({ module, registryOnline = false, blockNumber, sel
       </div>
     </section>
 
-    {module === "litho" && hasMpwSelection && <LiveLithoPreview blockNumber={blockNumber} selectedBoardId={selectedBoardId} genesisLive={genesisLive} />}
+    {module === "litho" && hasMpwSelection && <LiveLithoPreview blockNumber={blockNumber} selectedBoardId={selectedBoardId} account={wallet?.connection?.account} genesisLive={genesisLive} />}
     {module === "litho" && <LithoMaterials verifiedDesign={verifiedDesign} wallet={wallet} selectedBoardId={selectedBoardId} genesisLive={genesisLive} />}
     {module === "iris" && <>
       <MainnetIrisPreview preLaunch={!genesisLive} />

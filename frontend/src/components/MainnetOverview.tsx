@@ -4,6 +4,7 @@ import { type Address, zeroAddress } from "viem";
 import { parseGenesisTimestamp } from "@/lib/launchPreview";
 import { useLocale } from "@/lib/locale";
 import type { LiveSnapshot } from "@/lib/prelaunchClient";
+import { ChipStudio, pilotHref } from "./ChipStudio";
 import { EdaBountyEntry } from "./EdaBountyMarket";
 import { GdsMicroscopeCanvas } from "./GdsMicroscopeCanvas";
 import { ActivationProgress, type ActivationSource } from "./LaunchBanner";
@@ -79,7 +80,7 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
         <p>{t("核验真实 TapeCode-Test1 网表，登记主板和配置 MPW 外租。", "Verify a real TapeCode-Test1 netlist, register your motherboard, and configure MPW rental.")}</p>
         <div className="hero-actions">
           <a className="button button-primary" href={verifyHref}>{connected ? t("查看我的 Test1", "View my Test1") : t("预激活我的 Test1", "Activate my Test1")} <ArrowRight size={16} aria-hidden="true" /></a>
-          <a className="button button-secondary" href="?demo=1"><CirclePlay size={17} aria-hidden="true" />{t("体验完整沙盒", "Try the full sandbox")}</a>
+          <a className="button button-secondary" href={pilotHref("fab")}><CirclePlay size={17} aria-hidden="true" />{t("试玩芯片先锋季", "Play the chip pilot")}</a>
         </div>
       </div>
       <HeroIllustration activationCount={snapshot?.registeredCount ?? null} source={source} />
@@ -136,6 +137,7 @@ export function MainnetOverview({ snapshot, source, verifyHref = "#live-test1-ac
         </section>
       </aside>
     </div>
+    <ChipStudio />
     <EdaBountyEntry />
   </div>;
 }

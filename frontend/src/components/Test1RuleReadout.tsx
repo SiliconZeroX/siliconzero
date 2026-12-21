@@ -47,7 +47,7 @@ export function BoardPortfolio({ totals, count }: { totals: BoardTotals | null; 
   return <div className="board-portfolio" data-rules-portfolio>
     <div>
       <strong><ShieldCheck size={16} />{t("已激活主板", "Active portfolio")}</strong>
-      <p>{t("登记持续有效，无需重签。主网尚未启动结算。", "Existing registrations carry over. No new signature is needed. Mainnet settlement is pending.")}</p>
+      <p>{t("仍由原登记钱包持有的 Test1 无需重复登记。", "No new registration is needed while the registered wallet still holds the Test1.")}</p>
       {!totals && <p>{t("数据不完整，暂不汇总。", "Totals withheld until verification is complete.")}</p>}
     </div>
     <div><span>{t("有效主板", "Active boards")}</span><b>{n(count)}</b></div>
