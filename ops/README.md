@@ -16,7 +16,10 @@ node ops/quicknet.mjs --health
 ```powershell
 $plan = 'contracts/broadcast/DeployXLayer.s.sol/196/dry-run/run-latest.json'
 node ops/mainnet.mjs --candidate $plan
+node --no-warnings ops/mainnet.mjs --candidate $plan --pilot
 ```
+
+`--pilot` 只核验尚未绑定的主网和本轮候选，不加载钱包。它比较部署者的最新与待处理 nonce、Registry 和 Quicknet 的空绑定、赛道代码和治理多签，并按同一区块登记数据输出汇总。Gas 报价取实时 RPC，区别于 Forge 的预算报价。缺少独立多签或按当前报价余额不足时返回 2，任何 RPC、绑定或清单不一致时核验失败。返回 0 仍需人工核准。详见[先锋季上线边界](../docs/MAINNET_PILOT.md)。
 
 - 工具从本次构建产物、固定部署者和起始 nonce 重建 10 笔 CREATE 的初始化字节码和参数，以及 9 笔装配调用的全部 calldata。核对 8 个内部 CREATE 的名称、地址及含参数的初始化代码，不接受额外顶层交易、非零转账、错链、Registry 写入、排程或提前释放。首次模拟未证明当前 nonce 仍然可用。
 - 第 2 笔由 Genesis 创建 SILToken 和 Test1BoardRulesV2。第 6 笔由 SiliconMaterials1155 依次创建 EconomicPolicy、ProcessGenerations。第 7 笔起工厂必须引用同一对实例。第 7 笔创建的工厂内部新建 SiliconChip、ChipExchange，SiliconChip 内部新建 ChipArtwork。第 15 笔才由材料合约在 `wire` 内创建 GameplayModuleRegistry，绑定同一工厂。三个扩展合约均使用材料合约的第 9 个构造参数作为治理地址。
@@ -68,13 +71,13 @@ try {
 node ops/mainnet.mjs --candidate $plan --receipts $receipts --bound
 ```
 
-这时才打印完整的 `NEXT_PUBLIC_` 参数。保留独立的 Registry 预激活配置作为回退，检查 `ActivateGenesis.checkBindings()`，验证主站的软登记、MPW 与沙盒仍能正常访问。以上是未公示、未排程阶段的检查，已有公示后不适用。
+通过后才打印完整的 `NEXT_PUBLIC_` 参数，包括 `BOARD_RULES`、`CHIP_NFT`、`CHIP_EXCHANGE` 对应地址。此步骤重算 V2 权重、核对目录、管理员和 SIL 封存余额，并确认芯片、挂牌和代工订单计数器都在初始状态，托管额为零。保留独立的 Registry 预激活配置作为回退，检查 `ActivateGenesis.checkBindings()`，验证主站的软登记、MPW 与沙盒仍能正常访问。以上是未公示、未排程阶段的检查，已有公示后不适用。
 
 ## 2. 有效登记与时间锁
 
-`node ops/mainnet.mjs --snapshot` 在同一高度读取登记总数和 1–10,000 号的 `activeHolder`。任何批次读取不全或区块哈希变化均报错。未满 1,000 张有效登记或存在未同步记录时，进程返回 2，且没有可供公示使用的位图。达到条件时仅导出 ID 位图，无地址清单。
+`node ops/mainnet.mjs --snapshot` 在同一高度读取登记总数和 1–10,000 号的 `activeHolder`。任何批次读取不全或区块哈希变化均报错。没有符合目录的有效登记或存在未同步记录时，进程返回 2，且不导出位图。达到条件时仅导出 ID 位图，无地址清单。该检查只用于登记核对，不会设置开挖日期。
 
-按[手册第④步](../DEPLOY_CHECKLIST.md)在公示与排程时**分别**刷新位图。脚本重读每个标记 ID 的有效性并核对数量，复核 Registry、矿池、两种分红、工厂、IRIS、Quicknet、发行金库、材料、POL 执行器和 PoAD 之间的关系。链上 Registry 仍按记录数计数，脚本检查无法保证复核与入块之间所有权不变。先检查链上最终状态，发现转手或重组先重新对账。检查失败不会自动更新或清理任何登记。
+按[手册第④步](../DEPLOY_CHECKLIST.md)在正式排程前刷新位图。公示可选，若选择公示也要单独刷新。脚本重读每个标记 ID 的有效性并核对数量，复核 Registry、矿池、两种分红、工厂、IRIS、Quicknet、发行金库、材料、POL 执行器和 PoAD 之间的关系。时间由部署管理员决定，未锁定时可更新自愿公示，已公示则锁定时间必须一致。合约检查至少一张有效登记，脚本要求全部登记已同步。复核与入块之间所有权仍可能变化。发现转手或重组先重新对账。检查失败不会自动更新或清理任何登记。
 
 ## 3. Quicknet 主备服务
 

@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collection, registry, viem } from './chain.mjs';
+import { collection, deployer, json, quicknet, registry, viem } from './chain.mjs';
 import { parseHeight, test1Index } from './test1-index.mjs';
+import { pilotPreflight, verifyPilotHandoff } from './launch-pilot.mjs';
+import { TEST1_DIRECTORY_HASH } from '../frontend/src/data/test1Catalog.ts';
 
 const abi = viem.parseAbi(['function importBoards(uint256[] ids)']);
 const holder = '0x' + 'ab'.repeat(20);
@@ -59,6 +61,72 @@ test('snapshot checks every ID at one height, excludes stale records and never e
   // 4692 has no eligible profile. It is tracked for continuity with zero contribution.
   assert.deepEqual(result.batches[0].ids, [1, 43, 87, 2089, 4692]);
   assert.ok(!JSON.stringify(result).toLowerCase().includes(holder));
+});
+
+const block = { number, hash };
+const plan = { steps:[{nonce:9n}], gas:50_000_000n };
+
+function preflightClient() {
+  const { client } = fixture([1, 2089, 4692], [2089]);
+  return {
+    ...client,
+    getBalance:async()=>2n, getGasPrice:async()=>20_000_001n, getTransactionCount:async()=>9,
+    readContract:query => query.address === quicknet
+      ? ({deployer, streamActive:false})[query.functionName] : client.readContract(query),
+  };
+}
+
+test('pilot preflight reports missing multisig and balance without leaking holder, IDs or calldata', async () => {
+  const result = await pilotPreflight(preflightClient(),block,plan,null);
+  assert.deepEqual(result.step1.blockers,['missing-independent-multisig','insufficient-estimated-gas-balance']);
+  assert.deepEqual(result.boards,{recorded:3,stale:1,active:2,eligible:1,
+    catalogHs:100,catalogSlots:1,importBatchesAt64:1});
+  assert.equal(result.genesis.optionalNotice,true);
+  assert.deepEqual(result.genesis.pending,['core-receipts','registry-bindings','ownership-sync','v2-import','separate-time-lock']);
+  assert.ok(result.genesis.pending.includes('ownership-sync'));
+  assert.ok(!json(result).includes(holder) && !/calldata|2089|4692/.test(json(result)));
+});
+
+test('pilot refuses a changed nonce or an already active Quicknet stream', async () => {
+  const c = preflightClient();
+  c.getTransactionCount = async ({blockTag}) => blockTag === 'pending' ? 10 : 9;
+  await assert.rejects(pilotPreflight(c,block,plan,null), /nonce/);
+  const read = c.readContract;
+  c.readContract = query => query.functionName === 'streamActive' || read(query);
+  await assert.rejects(pilotPreflight(c,block,plan,null),/true !== false/);
+});
+
+test('handoff reconciles V2 imports, unsold inventory, empty escrow and the full SIL reserve', async () => {
+  const {client} = fixture([1, 2089, 4692]);
+  const addresses = { rules:'rules',sil:'sil',genesis:'genesis',fab:'fab',exchange:'exchange' };
+  const cap = viem.parseEther('21000000');
+  const expected = {
+    rules:{DIRECTORY_HASH:'0x'+TEST1_DIRECTORY_HASH,totals:[3n,2n,2610000n]},
+    genesis:{genesisAdministrator:deployer},
+    sil:{CAP:cap,totalSupply:cap,balanceOf:cap}, fab:{nextChipId:1n},
+    exchange:{nextListingId:1n,nextOrderId:1n,escrowed:0n},
+  };
+  const read = client.readContract;
+  client.readContract = query => {
+    if (query.address === registry) return read(query);
+    assert.equal(query.blockNumber,number);
+    if (query.functionName === 'balanceOf') assert.deepEqual(query.args,[addresses.genesis]);
+    return expected[query.address][query.functionName];
+  };
+  const run = () => verifyPilotHandoff(client,block,addresses);
+  assert.equal((await run()).eligible,2);
+  for (const [contract, field, bad] of [
+    ['rules','totals',[3n,2n,261n]], ['rules','DIRECTORY_HASH',viem.zeroHash],
+    ['genesis','genesisAdministrator',holder], ['sil','balanceOf',cap-1n], ['fab','nextChipId',2n],
+    ['exchange','escrowed',1n], ['exchange','nextOrderId',2n], ['exchange','nextListingId',2n],
+  ]) {
+    const wanted = expected[contract][field];
+    expected[contract][field] = bad;
+    await assert.rejects(run(), new RegExp(field));
+    expected[contract][field] = wanted;
+  }
+  await assert.rejects(verifyPilotHandoff(fixture([1],[1]).client,block,addresses),/ownership/);
+  await assert.rejects(verifyPilotHandoff(fixture([4692]).client,block,addresses),/eligible/);
 });
 
 test('unsigned calldata batches include active IDs only, in order, with at most 64 per batch', async () => {
