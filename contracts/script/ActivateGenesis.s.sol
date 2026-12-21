@@ -48,7 +48,7 @@ contract ActivateGenesis is Script {
         if (active != count) revert InvalidRegistrationSnapshot();
     }
 
-    /// @notice Read-only reciprocal checks can also run before the milestone.
+    /// @notice Read-only reciprocal checks can also run before scheduling.
     function checkBindings() external view {
         (GenesisEmissionVault genesis,) = _inputs();
         _checkBindings(genesis);
@@ -94,26 +94,24 @@ contract ActivateGenesis is Script {
     function announce() external returns (uint256 launchTimestamp) {
         (GenesisEmissionVault genesis, address deployer) = _inputs();
         launchTimestamp = vm.envUint("GENESIS_TIMESTAMP");
-        if (launchTimestamp <= block.timestamp + genesis.GENESIS_NOTICE_PERIOD()) {
-            revert InvalidGenesisTimestamp(launchTimestamp);
-        }
-        _checkMilestone(genesis);
+        if (launchTimestamp <= block.timestamp) revert InvalidGenesisTimestamp(launchTimestamp);
+        _checkRegistry(genesis);
         vm.broadcast(deployer);
         genesis.announceGenesisStartTime(launchTimestamp);
         if (genesis.announcedGenesisTime() != launchTimestamp || genesis.genesisStartTime() != 0) {
             revert GenesisLockFailed();
         }
         console2.log("ANNOUNCED_GENESIS_TIMESTAMP", launchTimestamp);
-        console2.log("GENESIS_LOCK_EARLIEST", genesis.genesisAnnouncedAt() + genesis.GENESIS_NOTICE_PERIOD());
+        console2.log("Optional announcement only. Genesis remains unscheduled.");
     }
 
     function run() external returns (uint256 launchTimestamp) {
         (GenesisEmissionVault genesis, address deployer) = _inputs();
         launchTimestamp = vm.envUint("GENESIS_TIMESTAMP");
         if (launchTimestamp <= block.timestamp) revert InvalidGenesisTimestamp(launchTimestamp);
-        _checkMilestone(genesis);
-        if (genesis.announcedGenesisTime() != launchTimestamp
-            || block.timestamp - genesis.genesisAnnouncedAt() < genesis.GENESIS_NOTICE_PERIOD()) {
+        _checkRegistry(genesis);
+        uint256 announced = genesis.announcedGenesisTime();
+        if (announced != 0 && announced != launchTimestamp) {
             revert GenesisEmissionVault.GenesisNoticeNotMet();
         }
 
@@ -127,19 +125,18 @@ contract ActivateGenesis is Script {
         console2.log("Genesis locked:", genesis.genesisLocked());
     }
 
-    function _checkMilestone(GenesisEmissionVault genesis) private view {
+    function _checkRegistry(GenesisEmissionVault genesis) private view {
         TCT1MotherboardRegistry registry = TCT1MotherboardRegistry(address(genesis.launchRegistry()));
         if (address(registry) != REGISTRY) revert GenesisEmissionVault.InvalidLaunchRegistry();
         uint256 count = registry.registeredCount();
-        if (count < genesis.GENESIS_BOARD_MILESTONE()) {
+        if (count == 0) {
             revert GenesisEmissionVault.GenesisMilestoneNotMet();
         }
         _checkBindings(genesis);
         _checkActive(registry, count);
         Test1BoardRulesV2 rules = genesis.boardRules();
         (uint256 tracked, uint256 eligible, uint256 weight) = rules.totals();
-        if (!rules.ready() || tracked != count || eligible < genesis.GENESIS_BOARD_MILESTONE()
-            || weight == 0) revert InvalidRegistrationSnapshot();
+        if (!rules.ready() || tracked != count || eligible == 0 || weight == 0) revert InvalidRegistrationSnapshot();
     }
 
     function _inputs() private view returns (GenesisEmissionVault genesis, address deployer) {
