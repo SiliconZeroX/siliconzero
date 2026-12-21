@@ -2,6 +2,7 @@
 
 import { ArrowLeft, CircuitBoard, Cpu, FlaskConical, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
+import { type Address, isAddressEqual } from "viem";
 import { xLayer } from "@/config/chains";
 import { liveDeploymentConfigured } from "@/config/prelaunch";
 import { useLocale } from "@/lib/locale";
@@ -11,9 +12,11 @@ import { liveMpwListingSummary } from "./LiveMpwMarketView";
 import { formatMpwBoardId, MpwListingTerms } from "./MpwListingCards";
 import { Empty, fmt, SectionTitle, shortAddress, Stat } from "./ui";
 
-type Selection = { id: string; listing: LiveMpwListing | null; failed: boolean; requestedAt?: bigint };
+type Selection = { id: string; account?: Address; listing: LiveMpwListing | null; failed: boolean; requestedAt?: bigint };
 
-export function LiveLithoPreview({ blockNumber, selectedBoardId, genesisLive }: { blockNumber?: bigint; selectedBoardId?: string; genesisLive: boolean }) {
+export function LiveLithoPreview({ blockNumber, selectedBoardId, genesisLive, account }: {
+  blockNumber?: bigint; selectedBoardId?: string; genesisLive: boolean; account?: Address;
+}) {
   const { t, locale } = useLocale();
   const [selection, setSelection] = useState<Selection>();
 
@@ -22,19 +25,20 @@ export function LiveLithoPreview({ blockNumber, selectedBoardId, genesisLive }: 
     let cancelled = false;
     async function inspect(id: string) {
       try {
-        const listing = await readLiveMpwListing(parseTest1TokenId(id));
-        if (!cancelled) setSelection({ id, listing, failed: false, requestedAt: blockNumber });
+        const listing = await readLiveMpwListing(parseTest1TokenId(id), account);
+        if (!cancelled) setSelection({ id, account, listing, failed: false, requestedAt: blockNumber });
       } catch {
-        if (!cancelled) setSelection({ id, listing: null, failed: true, requestedAt: blockNumber });
+        if (!cancelled) setSelection({ id, account, listing: null, failed: true, requestedAt: blockNumber });
       }
     }
     void inspect(selectedBoardId);
     return () => { cancelled = true; };
-  }, [blockNumber, selectedBoardId]);
+  }, [blockNumber, selectedBoardId, account]);
 
-  const selected = selection?.id === selectedBoardId ? selection : undefined;
+  const selected = selection?.id === selectedBoardId && selection?.account === account ? selection : undefined;
   const loading = Boolean(liveDeploymentConfigured && selectedBoardId && (!selected || selected.requestedAt !== blockNumber));
   const listing = selected?.listing ? liveMpwListingSummary(selected.listing, locale) : null;
+  const own = selected?.listing && account && isAddressEqual(account, selected.listing.holder);
   const explorer = xLayer.blockExplorers.default.url;
   const preLaunch = liveDeploymentConfigured && blockNumber === undefined
     ? t("主网开挖状态待核验（可点击右上角进入 ?demo=1 沙盒抢先体验）", "Mainnet mining status is pending verification. Open the judge sandbox (?demo=1) to try fabrication.")
@@ -50,12 +54,12 @@ export function LiveLithoPreview({ blockNumber, selectedBoardId, genesisLive }: 
       {loading && <p className="quiet mt-2" role="status">{t("正在核验母板", "Verifying motherboard")} {formatMpwBoardId(selectedBoardId || "")}…</p>}
       {selected && !listing && !loading && <p role={selected.failed ? "alert" : "status"} className="inline-error">{selected.failed ? t("X Layer 暂时无法核验所选母板。返回市场刷新后重试。", "The selected motherboard could not be verified on X Layer. Refresh listings and try again.") : t("所选母板已下架或未开放外租。", "The selected motherboard is no longer open for rentals.")}</p>}
       {listing && selected?.listing && <div className="mpw-preview-summary inner-card mt-3">
-        <SectionTitle icon={CircuitBoard} title={`TapeCode-Test1 ${formatMpwBoardId(listing.tokenId)}`} action={<span className={`mode-tag${listing.remainingSlots === 0 ? " amber-tag" : ""}`}>{listing.remainingSlots === 0 ? t("槽位已满", "Full") : t("已核验挂牌", "Verified listing")}</span>} />
+        <SectionTitle icon={CircuitBoard} title={`TapeCode-Test1 ${formatMpwBoardId(listing.tokenId)}`} action={<span className={`mode-tag${listing.remainingSlots === 0 ? " amber-tag" : ""}`}>{listing.remainingSlots === 0 ? t("槽位已满", "Full") : own ? t("自有主板", "Your board") : t("已核验挂牌", "Verified listing")}</span>} />
         <div className="stat-grid two mpw-preview-jump" role="group" aria-label={t("MPW 流片条件变化", "MPW fabrication comparison")}>
           <Stat label={t("未校准良率", "Uncalibrated yield")} value={`65% → ${fmt(65 + listing.yieldBonus)}%`} />
-          <Stat label={t("开放工艺成功流片含金率", "SIL backing on successful open-node fabrication")} value="50% → 60%" />
+          <Stat label={t("开源工艺托管比例 · V2 候选", "Open-chip backing · Proposed V2")} value="60%" />
         </div>
-        <MpwListingTerms listing={listing} />
+        <MpwListingTerms listing={own ? { ...listing, feeBps: 0 } : listing} />
         <p className="mpw-live-source quiet">{t("核验区块", "Verified at block")} {selected.listing.blockNumber.toLocaleString("en-US")} · {t("房东", "Landlord")} <a className="text-cyan-300" href={`${explorer}/address/${selected.listing.holder}`} target="_blank" rel="noreferrer">{shortAddress(selected.listing.holder)}</a></p>
       </div>}
     </>}

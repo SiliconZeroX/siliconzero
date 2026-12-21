@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowUpRight, Crosshair, FlaskConical, LockKeyhole } from "lucide-react";
+import { pilotHref } from "./ChipStudio";
 import { useLocale } from "@/lib/locale";
 import { TapeSwarmEligibilityBadge } from "./MainnetPqcPreview";
 import { SectionTitle, Stat } from "./ui";
@@ -68,6 +69,7 @@ export function MainnetIrisPreview({ preLaunch = true }: { preLaunch?: boolean }
 
     {preLaunch && <div className="inline-actions mt-3">
       <button className="button button-secondary" disabled type="button"><LockKeyhole size={15} aria-hidden="true" />{t("创世启动时开放", "Opens at Genesis launch")}</button>
+        <a className="button button-secondary" href={pilotHref("lab")}>{t("先锋季 · 维修与攻防演练", "Chip pilot · Repair and IRIS")}</a>
       <a className="button button-primary" href="?demo=1#iris"><FlaskConical size={15} aria-hidden="true" />{t("去沙盒试跑 IRIS", "Try IRIS in the Sandbox")}<ArrowUpRight size={14} aria-hidden="true" /></a>
     </div>}
   </section>;

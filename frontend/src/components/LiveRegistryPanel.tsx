@@ -9,6 +9,7 @@ import { type LiveSnapshot, type LiveToken, type WalletTest1, readLiveSnapshot, 
 import { type RegistryAction, type WalletConnection, hasErrorCode, sendRegistryAction, switchToXLayer, transactionMessage, waitForRegistryReceipt } from "@/lib/prelaunchWallet";
 import { readTest1Netlist, TEST1_COLLECTION, type NetlistProof } from "@/lib/tapeNetlist";
 import { readCachedWalletIds, saveWalletIds } from "@/lib/walletTest1Cache";
+import { mpwRentHref } from "@/lib/workbenchRoute";
 import { TapeNetlistProof } from "./TapeNetlistProof";
 import { BoardPortfolio, Test1RuleReadout } from "./Test1RuleReadout";
 import { matchesProfile, summarizeActiveBoards, test1Rules } from "@/lib/test1Rules";
@@ -446,6 +447,10 @@ export function LiveRegistryPanel({ wallet, registry, onVerifiedProof, onWalletP
             {token.active && <p className="board-rental">MPW · {token.marketOpen
               ? t(`挂牌中 · 费率 ${token.feeBps / 100}%`, `Listed · ${token.feeBps / 100}% fee`)
               : t("未挂牌", "Not listed")}</p>}
+            {token.active && snapshot?.genesisState === "live" && hasParameters(tokenId) && <a
+              className="button button-secondary mt-2" href={mpwRentHref(String(tokenId))}>
+              {t("用此主板流片", "Fabricate on this board")} <ArrowRight size={14} aria-hidden="true" />
+            </a>}
             {token.active && <details className="mt-2">
               <summary className="cursor-pointer text-sm text-cyan-300">{t("配置 MPW 招租", "Configure MPW rental")}</summary>
               <MpwOptions key={`${token.feeBps}:${token.marketOpen}`} token={token} disabled={!canWrite} onSubmit={(action) => void submit([action])} />

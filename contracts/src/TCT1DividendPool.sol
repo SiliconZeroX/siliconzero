@@ -7,26 +7,25 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 import {SILToken} from "./SILToken.sol";
 import {GenesisEmissionVault} from "./GenesisEmissionVault.sol";
 import {IBoardSettlement, TCT1MotherboardRegistry} from "./TCT1MotherboardRegistry.sol";
+import {BoardWeightSource} from "./BoardWeightSource.sol";
 import {BoardRewardAccounting} from "./BoardRewardAccounting.sol";
 
 /// @notice Custody and weighted accrual for SIL shares reserved for registered motherboards.
-contract TCT1DividendPool is IBoardSettlement, ReentrancyGuard {
+contract TCT1DividendPool is IBoardSettlement, ReentrancyGuard, BoardWeightSource {
     using SafeERC20 for IERC20;
     using BoardRewardAccounting for BoardRewardAccounting.Ledger;
 
     SILToken public immutable sil;
     GenesisEmissionVault public immutable genesis;
-    TCT1MotherboardRegistry public immutable registry;
     BoardRewardAccounting.Ledger private dividends;
 
     error Unauthorized();
     event DividendFunded(uint256 amount);
     event DividendClaimed(uint256 indexed tokenId, address indexed holder, uint256 amount);
 
-    constructor(SILToken token, TCT1MotherboardRegistry boards) {
+    constructor(SILToken token, TCT1MotherboardRegistry boards) BoardWeightSource(GenesisEmissionVault(token.genesis()), boards) {
         sil = token;
         genesis = GenesisEmissionVault(token.genesis());
-        registry = boards;
     }
 
     function checkpoint() external nonReentrant {
@@ -36,14 +35,15 @@ contract TCT1DividendPool is IBoardSettlement, ReentrancyGuard {
     function _checkpoint() private {
         if (address(registry.dividendPool()) != address(this) || !genesis.isGenesisLive()) return;
         uint256 amount = sil.balanceOf(address(this)) - dividends.balance();
-        dividends.spread(amount, registry.totalRegisteredWeight());
+        _spread(dividends, amount, totalBoardWeight());
         if (amount != 0) emit DividendFunded(amount);
     }
 
     function onBoardChanged(uint256 tokenId, uint32 nextVersion, uint256 oldWeight) external nonReentrant {
         if (msg.sender != address(registry)) revert Unauthorized();
         _checkpoint();
-        dividends.changePosition(tokenId, nextVersion, oldWeight, registry.totalRegisteredWeight() - oldWeight);
+        oldWeight = genesis.isGenesisLive() ? _priorWeight(tokenId, oldWeight) : 0;
+        dividends.changePosition(tokenId, nextVersion, oldWeight, totalBoardWeight() - oldWeight, address(boardRules) != address(0));
     }
 
     function claimDividend(uint256 tokenId) external nonReentrant returns (uint256 amount) {
@@ -51,7 +51,7 @@ contract TCT1DividendPool is IBoardSettlement, ReentrancyGuard {
         if (registry.activeHolder(tokenId) != msg.sender) revert Unauthorized();
         if (address(registry.dividendPool()) != address(this)) return 0;
         _checkpoint();
-        amount = dividends.take(tokenId, registry.registrationVersion(tokenId), registry.genesisHashrate(tokenId));
+        amount = dividends.take(tokenId, registry.registrationVersion(tokenId), boardWeightOf(tokenId));
         if (amount != 0) {
             IERC20(address(sil)).safeTransfer(msg.sender, amount);
             emit DividendClaimed(tokenId, msg.sender, amount);
@@ -60,7 +60,7 @@ contract TCT1DividendPool is IBoardSettlement, ReentrancyGuard {
 
     function pendingDividend(uint256 tokenId) external view returns (uint256) {
         if (registry.activeHolder(tokenId) == address(0)) return 0;
-        return dividends.pending(tokenId, registry.registrationVersion(tokenId), registry.genesisHashrate(tokenId));
+        return dividends.pending(tokenId, registry.registrationVersion(tokenId), boardWeightOf(tokenId));
     }
 
     function accRewardPerWeight() external view returns (uint256) {

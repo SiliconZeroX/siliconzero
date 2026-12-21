@@ -21,6 +21,8 @@ v1 固定开放 180nm、130nm、55nm 和 25nm。7nm 和 2nm 始终使用黑盒�
 
 ```powershell
 $env:FOUNDRY_PROFILE = 'xlayer196'
+$env:FOUNDRY_DYNAMIC_TEST_LINKING = 'false'
+$env:FOUNDRY_CACHE_PATH = 'cache/xlayer196-plan'
 $env:DEPLOYER_ADDRESS = '0xB83e1B50D38e1eB310e32e382a735371fF48b8aA'
 $env:ALLOW_MAINNET_DEPLOY = 'true'
 $env:ALLOW_CORE_V12_BROADCAST = 'false'
@@ -32,7 +34,7 @@ node ../ops/mainnet.mjs --candidate broadcast/DeployXLayer.s.sol/196/dry-run/run
 
 预演在分叉内把 Quicknet 接入候选流片合约与 IRIS。Registry 的 `arena`、`miningPool`、`dividendPool` 与 `externalDividendPool` 保持零地址，模拟 Genesis 的 `genesisStartTime` 为 `0`、`genesisLocked` 为 `false`。主网链上的 Quicknet `fab` 与 `arena` 在预演前后均保持零地址。
 
-**后续接线。** 经批准执行核心部署时，逐笔核对 Quicknet 的 `bindFab` 与 `bindArena`。两次绑定不可撤销。先按[运维复核流程](ops/README.md)核对签署对象与中断位置。核心部署实际回执确认后，另行审阅与签署现有 Registry 的一次性 `setArena` 与 `setRewardPools`。创世公示与排程按第④步另行执行。测试网公测与历史阶段 1 预演见 [Quicknet 与分阶段部署验收](docs/SiliconZero-Quicknet-Deployment-Review.md)。
+**后续接线。** 经批准执行核心部署时，逐笔核对 Quicknet 的 `bindFab` 与 `bindArena`。两次绑定不可撤销。先按[运维复核流程](ops/README.md)核对签署对象与中断位置。核心部署实际回执确认后，另行审阅与签署现有 Registry 的一次性 `setArena` 与 `setRewardPools`。完成绑定后，先复核 [V2 权重与生产槽](docs/TEST1_BOARD_RULES.md)，同步失效记录并分批导入存量登记。核对三池、流片和金库指向同一规则合约，确认 `ready()`、有效母板数门槛及登记权重后，创世公示与排程按第④步另行执行。测试网公测与历史阶段 1 预演见 [Quicknet 与分阶段部署验收](docs/SiliconZero-Quicknet-Deployment-Review.md)。
 
 ## ② 把公开变量填入 Vercel
 

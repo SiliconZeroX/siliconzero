@@ -37,7 +37,7 @@ contract XLayer196QuicknetFactory {
         ActiveHashratePool mining = new ActiveHashratePool(genesis, boards, address(this));
         TCT1DividendPool dividends = new TCT1DividendPool(genesis.sil(), boards);
         SiliconMaterials1155 materials = new SiliconMaterials1155(
-            genesis, IERC20(address(0)), IBemStaking(address(0)), address(fixture), address(mining), 0, 0, address(this)
+            genesis, IERC20(address(0)), IBemStaking(address(0)), address(fixture), address(mining), 0, 0, address(this), address(this)
         );
         DrandQuicknetEntropy entropy = new DrandQuicknetEntropy();
         fab = new LithoFabEngine(

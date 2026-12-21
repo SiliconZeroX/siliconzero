@@ -60,6 +60,10 @@ contract FabricationMaterialsTest is ProtocolFixture {
             assertEq(materials.balanceOf(alice, 2), 7 - maskCosts[node]);
 
             vm.warp(vm.getBlockTimestamp() + 1 days);
+            // Standalone orders only exist in V1. Only the buyer may cancel them.
+            vm.expectRevert(LithoFabEngine.Unready.selector);
+            vm.prank(bob);
+            fab.cancelUnfulfilled(id);
             vm.prank(alice);
             fab.cancelUnfulfilled(id);
             assertEq(materials.balanceOf(alice, 1), 2);

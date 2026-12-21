@@ -2,8 +2,10 @@ import {
   createWalletClient, custom, getAddress, isAddressEqual, isAddress, parseAbi, parseEventLogs, zeroAddress, zeroHash,
   type Address, type Hex, type TransactionReceipt,
 } from "viem";
-import { xLayer, xLayerClient as client } from "@/config/chains";
-import { miningConnectionsAbi, test1RegistryAbi } from "./abis";
+import { TCT1_ADDRESS, xLayer, xLayerClient as client } from "@/config/chains";
+import { fabOccupancyAbi, miningConnectionsAbi, test1RegistryAbi } from "./abis";
+import { productionSlots } from "./test1Rules";
+import { readVerifiedBoardRules } from "./liveBoardRules";
 import { readLiveSnapshot, requireLiveDeployment } from "./prelaunchClient";
 import { type WalletConnection, walletAccount, walletChainId } from "./prelaunchWallet";
 
@@ -51,7 +53,6 @@ const fabricationAbi = parseAbi([
   "function photoMaskCost(uint8 node) view returns (uint256)",
   "function openRedlineNode() view returns (uint8)",
   "function quoteExternalFee(uint8 node, bool blackbox, bool rented, bool payBem) view returns (uint256)",
-  "function usedSlots(uint256 motherboard) view returns (uint256)",
   "function requestFabrication((uint32 gates, uint8 node, bool calibrated, bool mounted, bool payBem, uint256 motherboard, uint256 credit, bytes32 blueprint) order, uint256 maxSil) payable returns (uint256 chipId)",
   "function getChip(uint256 chipId) view returns ((address owner, address landlord, address probeRecipient, uint64 startedAt, uint64 withdrawAt, uint64 auditLockUntil, uint64 probeStart, uint64 probeUntil, uint32 gates, uint32 motherboardVersion, uint16 rentBps, uint16 yieldBps, uint8 node, uint8 status, bool calibrated, bool mounted, bool blackbox, bool payBem, uint256 motherboard, uint256 externalFee, uint256 paidSil, uint256 creditUsed, uint256 lockedSil, bytes32 blueprint, bytes32 trojanSeed, uint64 shieldUntil))",
   "function reforgeCredit(address) view returns (uint256)",
@@ -187,7 +188,8 @@ async function readFabricationContext() {
   if (!isAddressEqual(silGenesis, genesis) || !isAddressEqual(paretoFab, fab) || silDecimals !== 18 || bemDecimals !== 8) {
     throw new LiveFabricationError("configuration");
   }
-  return { blockNumber, registry, fab, materials, sil: fabSil, bem: fabBem, bemDecimals, pareto: fabPareto, genesisLive: snapshot.genesisState === "live" };
+  return { blockNumber, registry, fab, materials, sil: fabSil, bem: fabBem, bemDecimals, pareto: fabPareto,
+    consumers: [genesis, fab, miningPool, dividendPool, externalDividendPool], genesisLive: snapshot.genesisState === "live" };
 }
 
 export function parseFabricationBlueprint(value: string): Hex | undefined {
@@ -203,15 +205,21 @@ export async function readLiveFabricationQuote(draft: FabricationDraft, account?
     || (draft.boardId !== undefined && (draft.boardId < 1n || draft.boardId > 10_000n))
     || (draft.blueprint !== undefined && parseFabricationBlueprint(draft.blueprint) !== draft.blueprint)) throw new LiveFabricationError("invalid");
 
-  const context = await readFabricationContext();
+  const { consumers, ...context } = await readFabricationContext();
   const { blockNumber, registry, fab, materials, sil, bem } = context;
   const fabContract = { address: fab, abi: fabricationAbi, blockNumber } as const;
   const materialsContract = { address: materials, abi: materialsAbi, blockNumber } as const;
   const boardId = draft.boardId;
   const boardRead = boardId === undefined ? undefined : Promise.all([
     client.readContract({ address: registry, abi: test1RegistryAbi, blockNumber, functionName: "mpwInfo", args: [boardId] }),
-    client.readContract({ ...fabContract, functionName: "usedSlots", args: [boardId] }),
-  ]).then(([[holder, slots, yieldBps, feeBps, open], used]) => ({ id: boardId, holder, slots, used, open, yieldBps, feeBps }));
+    client.readContract({ address: fab, abi: fabOccupancyAbi, blockNumber, functionName: "mpwInfo", args: [boardId] }),
+    client.readContract({ address: fab, abi: fabOccupancyAbi, blockNumber, functionName: "usedSlots", args: [boardId] }),
+  ]).then(([terms, engineTerms, used]) => {
+    const [holder, , yieldBps, feeBps, open] = terms;
+    const { slots, usedSlots } = productionSlots(TCT1_ADDRESS, boardId, terms, engineTerms, used);
+    if (usedSlots === null) throw new LiveFabricationError("configuration");
+    return { id: boardId, holder, slots, used: usedSlots, open, yieldBps, feeBps };
+  });
 
   const [totalSil, masks, redline, board, materialPrices, inventory] = await Promise.all([
     client.readContract({ ...fabContract, functionName: "fabricationCost", args: [draft.gates, draft.node] }),
@@ -220,6 +228,7 @@ export async function readLiveFabricationQuote(draft: FabricationDraft, account?
     boardRead,
     Promise.all(materialsIds.map((id) => client.readContract({ ...materialsContract, functionName: "quote", args: [id, account ?? zeroAddress] }))),
     account ? client.readContract({ ...materialsContract, functionName: "balanceOfBatch", args: [materialsIds.map(() => account), materialsIds] }) : undefined,
+    readVerifiedBoardRules(registry, consumers, blockNumber),
   ]);
 
   const blackbox = draft.node > redline;
@@ -281,6 +290,7 @@ function matchingTerms(before: LiveFabricationQuote, after: LiveFabricationQuote
   return before.fab === after.fab && before.materials === after.materials && before.sil === after.sil && before.bem === after.bem
     && before.totalSil === after.totalSil && before.credit === after.credit && before.externalFee === after.externalFee && before.payBem === after.payBem
     && before.blackbox === after.blackbox && before.board?.id === after.board?.id && before.board?.holder === after.board?.holder
+    && before.board?.slots === after.board?.slots && before.board?.open === after.board?.open
     && before.board?.yieldBps === after.board?.yieldBps && before.board?.feeBps === after.board?.feeBps
     && before.blueprint?.fingerprint === after.blueprint?.fingerprint && before.blueprint?.usable === after.blueprint?.usable
     && before.blueprint?.superseded === after.blueprint?.superseded
@@ -296,7 +306,7 @@ export async function sendLiveFabricationAction(
   const fresh = await readLiveFabricationQuote(draft, account);
   const balances = fresh.wallet;
   if (!fresh.genesisLive) throw new LiveFabricationError("genesis");
-  if (!balances || !matchingTerms(reviewed, fresh)) throw new LiveFabricationError("quoteChanged");
+  if (!balances || !fresh.boardEligible || !matchingTerms(reviewed, fresh)) throw new LiveFabricationError("quoteChanged");
   const signer = createWalletClient({ account, chain: xLayer, transport: custom(connection.provider, { retryCount: 0 }) });
   const authorize = async () => {
     await verifyWallet(connection, current);

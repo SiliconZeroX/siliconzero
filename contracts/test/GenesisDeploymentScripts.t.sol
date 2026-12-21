@@ -9,6 +9,7 @@ import {DeployXLayer} from "../script/DeployXLayer.s.sol";
 import {DrandQuicknetEntropy} from "../src/DrandQuicknetEntropy.sol";
 import {GenesisEmissionVault} from "../src/GenesisEmissionVault.sol";
 import {PreLaunchNetlistScore, XLAYER_TEST1_COLLECTION} from "../src/PreLaunchNetlistScore.sol";
+import {Test1BoardRulesV2} from "../src/Test1BoardRulesV2.sol";
 import {SILToken} from "../src/SILToken.sol";
 import {TapAesSboxVerifier} from "../src/TapAesSboxVerifier.sol";
 import {TapMul4x6Verifier} from "../src/TapMul4x6Verifier.sol";
@@ -74,7 +75,7 @@ contract GenesisDeploymentScriptsTest is Test {
         vm.expectRevert(ActivateGenesis.InvalidWiring.selector);
         activation.announce();
         _simulateReviewedBindings(deployed);
-        _installSnapshot(1000);
+        _installSnapshot(1000, genesis.boardRules());
         vm.expectRevert(GenesisEmissionVault.GenesisNoticeNotMet.selector);
         activation.run();
         assertEq(activation.announce(), launch);
@@ -116,11 +117,23 @@ contract GenesisDeploymentScriptsTest is Test {
         vm.stopPrank();
     }
 
-    function _installSnapshot(uint256 size) private {
+    function _installSnapshot(uint256 size, Test1BoardRulesV2 rules) private {
+        // The activation fixture must contain eligible IDs, with the same catalog as production.
         bytes memory bitmap = new bytes(1250);
-        for (uint256 i; i < size; ++i) bitmap[i / 8] |= bytes1(uint8(1 << (i % 8)));
-        vm.setEnv("GENESIS_ACTIVE_BITMAP", vm.toString(bitmap));
         vm.mockCall(MAINNET_REGISTRY, TCT1MotherboardRegistry.activeHolder.selector, abi.encode(otherSigner));
+        uint256 id;
+        for (uint256 i; i < size; i += 100) {
+            uint256[] memory batch = new uint256[](size - i > 100 ? 100 : size - i);
+            for (uint256 j; j < batch.length;) {
+                ++id;
+                (uint16 gates,) = rules.profileOf(id);
+                if (gates == 0) continue;
+                bitmap[(id - 1) / 8] |= bytes1(uint8(1 << ((id - 1) % 8)));
+                batch[j++] = id;
+            }
+            rules.importBoards(batch);
+        }
+        vm.setEnv("GENESIS_ACTIVE_BITMAP", vm.toString(bitmap));
     }
 
     function testGenesisReviewRejectsPartialAndStaleSnapshotsAndWrongReverseLink() public {
@@ -133,11 +146,14 @@ contract GenesisDeploymentScriptsTest is Test {
         _simulateReviewedBindings(d);
         activation.checkBindings();
         vm.mockCall(MAINNET_REGISTRY, abi.encodeWithSignature("registeredCount()"), abi.encode(uint256(1000)));
-        _installSnapshot(999);
+        _installSnapshot(999, d.genesis.boardRules());
         vm.expectRevert(ActivateGenesis.InvalidRegistrationSnapshot.selector);
         activation.announce();
-        _installSnapshot(1000);
+        _installSnapshot(1000, d.genesis.boardRules());
         vm.mockCall(MAINNET_REGISTRY, abi.encodeWithSignature("activeHolder(uint256)", 421), abi.encode(address(0)));
+        vm.expectRevert(GenesisEmissionVault.GenesisMilestoneNotMet.selector);
+        vm.prank(deployer);
+        d.genesis.announceGenesisStartTime(vm.getBlockTimestamp() + 3 days);
         vm.expectRevert(abi.encodeWithSelector(ActivateGenesis.StaleBoard.selector, 421));
         activation.announce();
         vm.mockCall(address(d.dividends), abi.encodeWithSignature("registry()"), abi.encode(otherSigner));
@@ -171,6 +187,10 @@ contract GenesisDeploymentScriptsTest is Test {
         assertEq(registry.registeredCount(), 1);
         assertEq(registry.totalRegisteredWeight(), originalWeight);
         assertEq(registry.registrationVersion(421), originalVersion);
+        assertFalse(deployed.genesis.boardRules().ready());
+        assertEq(deployed.mining.boardWeightOf(421), 100 * 10_000);
+        assertEq(address(deployed.mining.boardRules()), address(deployed.genesis.boardRules()));
+        assertEq(address(deployed.fab.boardRules()), address(deployed.genesis.boardRules()));
         (address holder,,, uint16 feeBps, bool open) = registry.mpwInfo(421);
         assertEq(holder, otherSigner);
         assertEq(feeBps, 1200);
@@ -365,8 +385,10 @@ contract GenesisDeploymentScriptsTest is Test {
 
         // Nonces 2–5 already belong to the stage-1 contracts installed above.
         vm.setNonce(deployer, 6);
-        vm.broadcast(deployer);
+        // Use an explicit scoped sender. Foundry may dynamically link the fixture creation.
+        vm.startPrank(deployer);
         DrandQuicknetEntropy entropy = new DrandQuicknetEntropy();
+        vm.stopPrank();
         assertEq(address(entropy), MAINNET_QUICKNET);
         vm.etch(MAINNET_V2_ROUTER, hex"00");
         vm.etch(MAINNET_V2_FACTORY, hex"00");

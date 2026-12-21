@@ -122,7 +122,8 @@ export function LiveMpwMarketView({ blockNumber, genesisLive = false }: { blockN
             </div>
             <div className="stat-grid two mpw-listing-stats">
               <Stat label={t("官方稀有度", "Official rarity")} value={listing.tierLabel} />
-              <Stat label={t("生产槽位", "Production slots")} value={listing.slots || "—"} />
+              <Stat label={listing.remainingSlots === null ? t("生产槽位", "Production slots") : t("空闲 / 总槽位", "Free / total slots")}
+                value={listing.remainingSlots === null ? listing.slots || "—" : `${listing.remainingSlots} / ${listing.slots}`} />
               <Stat label={t("良率增益", "Yield bonus")} value={`+${fmt(listing.yieldBonus)}%`} />
               <Stat label={t("房东抽成", "Landlord share")} value={`${fmt(listing.feeBps / 100)}%`} />
             </div>

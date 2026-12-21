@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
+import {SiliconChip} from "./SiliconChip.sol";
+import {ChipExchange} from "./ChipExchange.sol";
+import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -9,9 +12,16 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {SILToken} from "./SILToken.sol";
 import {SiliconMaterials1155} from "./SiliconMaterials1155.sol";
 import {TCT1MotherboardRegistry} from "./TCT1MotherboardRegistry.sol";
+import {Test1BoardRulesV2} from "./Test1BoardRulesV2.sol";
 import {TCT1DividendPool} from "./TCT1DividendPool.sol";
 import {ActiveHashratePool, IHashrateSource} from "./ActiveHashratePool.sol";
+import {EconomicPolicy} from "./EconomicPolicy.sol";
+import {ProcessGenerations} from "./ProcessGenerations.sol";
 import {IEntropy} from "./interfaces/IProtocolAdapters.sol";
+
+interface IProbeLocks {
+    function hasPendingProbe(uint256 id) external view returns (bool);
+}
 
 interface IParetoStatus {
     function superseded(bytes32 fingerprint) external view returns (bool);
@@ -76,10 +86,37 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
     uint256 public constant PROBE_PATCH_COST = 5 ether;
     uint256 public constant MPW_PROTOCOL_FEE_BPS = 300;
     uint8 public constant openRedlineNode = 3;
+    /// @dev Stored separately to preserve the existing getChip() return tuple and selector.
+    struct Terms {
+        uint64 policyVersion;
+        uint32 generation;
+        uint32 throughputBps;
+    }
+
+    struct Batch {
+        uint64 orderedAt;
+        uint64 readyAt;
+        uint16 cells;
+        uint8 lanes;
+    }
+
+    mapping(uint256 => Batch) public batches;
+    SiliconChip public immutable chipNFT;
+    ChipExchange public immutable exchange;
+    event ProductionCancelled(uint256 indexed chipId);
+    event AnnealingStarted(uint256 indexed chipId, uint64 withdrawAt);
+    event ProductionScheduled(uint256 indexed chipId, uint64 readyAt, uint8 lanes, uint16 cells);
+    EconomicPolicy public immutable policy;
+    ProcessGenerations public immutable generations;
+    mapping(uint256 => Terms) public orderTerms;
+    event TermsPinned(uint256 indexed chipId, uint64 indexed policyVersion, uint32 indexed generation, uint32 throughputBps);
+    error StaleQuote();
+
     SILToken public immutable sil;
     IERC20 public immutable bem;
     SiliconMaterials1155 public immutable materials;
     TCT1MotherboardRegistry public immutable boards;
+    Test1BoardRulesV2 public immutable boardRules;
     ActiveHashratePool public immutable mining;
     TCT1DividendPool public immutable dividends;
     address public immutable externalVault;
@@ -93,6 +130,7 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
     mapping(uint256 => Chip) private chips;
     mapping(address => uint256) public reforgeCredit;
     mapping(address => uint256) public nativeFeeRefunds;
+    /// @notice Only pending mounted orders occupy production slots. Completed chips retain their rental terms.
     mapping(uint256 => uint256) public usedSlots;
     uint256[] private rigs;
     mapping(uint256 => uint256) private rigIndexPlusOne;
@@ -124,14 +162,22 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
     ) Ownable(admin) {
         sil = silToken;
         materials = materialShop;
+        policy = materialShop.policy();
+        generations = materialShop.generations();
+        if (generations.genesis() != miningPool.genesis()) revert InvalidFabrication();
         boards = registry;
         mining = miningPool;
+        Test1BoardRulesV2 rules = miningPool.boardRules();
+        if (address(rules) != address(0) && rules.REGISTRY() != registry) revert InvalidFabrication();
+        boardRules = rules;
         dividends = dividendPool;
         bem = bemToken;
         externalVault = vault;
         entropy = randomness;
         nativeLicense = nativeFees;
         bemLicense = bemFees;
+        chipNFT = new SiliconChip();
+        exchange = new ChipExchange(IERC721(address(chipNFT)), IERC20(address(silToken)));
     }
 
     function wire(address hunt, IParetoStatus optimization) external onlyOwner {
@@ -160,8 +206,47 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
         return multipliers[node];
     }
 
-    function fabricationCost(uint32 gates, uint8 node) public pure returns (uint256) {
-        return (uint256(gates) + 8) * 1 ether * nodeMultiplier(node) / 100;
+    /// @notice Existing clients always buy generation one. Future releases are explicit opt-ins.
+    function fabricationCost(uint32 gates, uint8 node) public view returns (uint256) {
+        if (address(boardRules) != address(0)) {
+            uint256[6] memory price = [uint256(40), 76, 128, 220, 380, 620];
+            if (node > 5 || gates == 0 || gates > _cells(node) * 16) revert InvalidFabrication();
+            return price[node] * 1 ether * policy.fabricationBps(node) / 10_000;
+        }
+        return (uint256(gates) + 8) * 1 ether * nodeMultiplier(node) * policy.fabricationBps(node) / 1_000_000;
+    }
+
+    function _cells(uint8 node) internal pure returns (uint16) {
+        uint16[6] memory capacity = [uint16(1), 2, 4, 7, 12, 20];
+        return capacity[node];
+    }
+
+    function _duration(uint8 node) private pure returns (uint64) {
+        return node > 3 ? uint64(node - 2) * 1 days : 1 days;
+    }
+
+    function _weight(uint8 node, uint8 lanes, uint32 scale) private pure returns (uint256) {
+        return nodeMultiplier(node) * scale * (lanes == 2 ? 19_550 : 10_000) / 10_000;
+    }
+
+    /// @notice Gates are per lane. M reserves two copies, never a user-reported performance multiplier.
+    /// @dev Cost excludes material inventory, external licence and rent. Weight has four decimal places.
+    function quoteSpec(uint8 node, uint8 lanes, uint32 generation) external view returns (
+        uint256 cost, uint16 cells, uint256 masks, uint256 weight, uint64 duration, uint64 version
+    ) {
+        if (address(boardRules) == address(0) || lanes == 0 || lanes > 2) revert InvalidFabrication();
+        (uint256 unit, uint64 current, uint32 scale) = quoteGeneration(1, node, generation);
+        return (unit * lanes, _cells(node) * lanes, photoMaskCost(node),
+            _weight(node, lanes, scale), _duration(node), current);
+    }
+
+    function quoteGeneration(uint32 gates, uint8 node, uint32 generation)
+        public view returns (uint256 cost, uint64 policyVersion, uint32 throughputBps)
+    {
+        if (gates == 0 || gates > 10_000) revert InvalidFabrication();
+        throughputBps = generations.throughputBps(generation);
+        policyVersion = policy.version();
+        cost = fabricationCost(gates, node) * throughputBps / 10_000;
     }
 
     function photoMaskCost(uint8 node) public pure returns (uint256) {
@@ -190,16 +275,47 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
         ai = amount - locked - burned - boardDividends;
     }
 
+    struct Choice {
+        uint32 generation;
+        uint64 expectedPolicy;
+        uint8 lanes;
+    }
+
     function requestFabrication(Fabrication calldata order, uint256 maxSil)
         external
         payable
         nonReentrant
         returns (uint256 chipId)
     {
-        if (order.gates == 0 || order.gates > 10_000) {
-            revert InvalidFabrication();
+        return _request(order, maxSil, Choice(1, policy.version(), 1));
+    }
+
+    function requestGeneration(Fabrication calldata order, uint256 maxSil, uint32 generation, uint64 expectedPolicy)
+        external payable nonReentrant returns (uint256 chipId)
+    {
+        return _request(order, maxSil, Choice(generation, expectedPolicy, 1));
+    }
+
+    function requestSpec(Fabrication calldata order, uint8 lanes, uint256 maxSil, uint32 generation, uint64 expectedPolicy)
+        external payable nonReentrant returns (uint256)
+    {
+        if (address(boardRules) == address(0) || lanes == 0 || lanes > 2) revert InvalidFabrication();
+        return _request(order, maxSil, Choice(generation, expectedPolicy, lanes));
+    }
+
+    function _request(Fabrication calldata order, uint256 maxSil, Choice memory choice)
+        private returns (uint256 chipId)
+    {
+        uint8 lanes = choice.lanes;
+        uint32 generation = choice.generation;
+        bool v2 = address(boardRules) != address(0);
+        if (v2) {
+            mining.genesis().requireGenesisStarted();
+            if (!order.mounted) revert InvalidFabrication();
         }
-        uint256 cost = fabricationCost(order.gates, order.node);
+        (uint256 cost, uint64 version, uint32 scale) = quoteGeneration(order.gates, order.node, generation);
+        cost *= lanes;
+        if (version != choice.expectedPolicy) revert StaleQuote();
         if (cost > maxSil || order.credit > cost || reforgeCredit[msg.sender] < order.credit) {
             revert InvalidFabrication();
         }
@@ -207,6 +323,12 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
             revert InvalidFabrication();
         }
         chipId = nextChipId++;
+        uint16 cells = v2 ? _cells(order.node) * lanes : uint16(Math.ceilDiv(order.gates, 16));
+        uint64 readyAt = uint64(block.timestamp) + (v2 ? _duration(order.node) : 0);
+        batches[chipId] = Batch(uint64(block.timestamp), readyAt, cells, v2 ? lanes : 0);
+        emit ProductionScheduled(chipId, readyAt, v2 ? lanes : 0, cells);
+        orderTerms[chipId] = Terms(version, generation, scale);
+        emit TermsPinned(chipId, version, generation, scale);
         Chip storage row = chips[chipId];
         row.owner = msg.sender;
         row.startedAt = uint64(block.timestamp);
@@ -228,15 +350,25 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
         reforgeCredit[msg.sender] -= order.credit;
         _holdExternalFee(row);
         IERC20(address(sil)).safeTransferFrom(msg.sender, address(this), cost - order.credit);
-        materials.consume(msg.sender, 1, Math.ceilDiv(order.gates, 16));
+        materials.consume(msg.sender, 1, cells);
         materials.consume(msg.sender, 2, photoMaskCost(order.node));
         if (order.calibrated) materials.consume(msg.sender, 3, 1);
         if (row.yieldBps != 10_000 || row.blackbox) entropy.request(chipId);
         emit FabricationRequested(chipId, msg.sender, order.node, cost);
     }
 
+    /// @notice Return the exact capacity and live rental terms enforced by this factory.
+    function mpwInfo(uint256 tokenId)
+        public
+        view
+        returns (address holder, uint8 slots, uint16 yieldBps, uint16 feeBps, bool open)
+    {
+        if (address(boardRules) == address(0)) return boards.mpwInfo(tokenId);
+        return boardRules.mpwInfo(tokenId);
+    }
+
     function _reserveSlot(Chip storage row) internal {
-        (address holder, uint8 slots, uint16 bonus, uint16 fee, bool open) = boards.mpwInfo(row.motherboard);
+        (address holder, uint8 slots, uint16 bonus, uint16 fee, bool open) = mpwInfo(row.motherboard);
         if (holder == address(0) || usedSlots[row.motherboard] >= slots || (!open && holder != msg.sender)) {
             revert InvalidFabrication();
         }
@@ -280,6 +412,8 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
     function resolveFabrication(uint256 chipId) external nonReentrant returns (bool success) {
         Chip storage row = chips[chipId];
         if (row.status != Status.Pending) revert InvalidFabrication();
+        Batch memory batch = batches[chipId];
+        if (block.timestamp < batch.readyAt) revert Unready();
         success = row.yieldBps == 10_000;
         bytes32 trojanSeed;
         if (!success || row.blackbox) {
@@ -289,8 +423,7 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
             if (success && row.blackbox && seed == bytes32(0)) revert Unready();
             trojanSeed = seed;
         }
-        --pendingRigCount;
-        row.status = success ? Status.Active : Status.Failed;
+        _finishProduction(row, success ? Status.Active : Status.Failed);
         uint256 amount = row.paidSil;
         (uint256 locked, uint256 burned, uint256 boardDividends, uint256 ai) =
             splitFabrication(amount, success, row.mounted && !row.blackbox);
@@ -300,9 +433,15 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
             row.trojanSeed = row.blackbox ? trojanSeed : bytes32(0);
             rigs.push(chipId);
             rigIndexPlusOne[chipId] = rigs.length;
+            Terms memory terms = orderTerms[chipId];
+            uint256 weight = _weight(row.node, batch.lanes, terms.throughputBps);
+            chipNFT.issue(chipId, SiliconChip.Recipe(
+                row.owner, batch.orderedAt, row.node, batch.lanes, row.rentBps != 0 || row.blueprint != bytes32(0),
+                terms.generation, row.startedAt, row.motherboard, weight / 10
+            ));
             mining.registerRig(
                 chipId,
-                nodeMultiplier(row.node) * 10_000,
+                weight,
                 row.blueprint,
                 row.motherboard,
                 row.landlord,
@@ -310,7 +449,6 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
                 row.rentBps
             );
         } else {
-            _freeSlot(row);
             materials.mintScrap(row.owner);
             materials.restoreFailedMasks(row.owner, photoMaskCost(row.node));
         }
@@ -322,10 +460,13 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
         emit FabricationResolved(chipId, success, locked);
     }
 
+    /// @dev A timed-out mounted job can be cleared by a third party only on explicit evidence of
+    /// missing entropy. Only legacy jobs allow the owner to recover against a reverting provider.
     function cancelUnfulfilled(uint256 chipId) external nonReentrant {
         Chip storage row = chips[chipId];
         if (
-            row.status != Status.Pending || row.owner != msg.sender || block.timestamp < row.startedAt + 1 days
+            row.status != Status.Pending || (!row.mounted && row.owner != msg.sender)
+                || block.timestamp < row.startedAt + 1 days || block.timestamp < batches[chipId].readyAt
                 || (row.yieldBps == 10_000 && !row.blackbox)
         ) revert Unready();
         try entropy.result(chipId) returns (bool ready, uint256 roll, bytes32 trojanSeed) {
@@ -333,15 +474,14 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
                 revert Unready();
             }
         } catch {
-            // A broken provider cannot prevent recovery of a timed-out escrow.
+            if (row.owner != msg.sender || address(boardRules) != address(0)) revert Unready();
         }
-        row.status = Status.Cancelled;
-        --pendingRigCount;
-        _freeSlot(row);
-        reforgeCredit[msg.sender] += row.creditUsed;
-        IERC20(address(sil)).safeTransfer(msg.sender, row.paidSil - row.creditUsed);
-        _sendExternalFee(row, msg.sender);
-        materials.restoreFabrication(msg.sender, Math.ceilDiv(row.gates, 16), photoMaskCost(row.node), row.calibrated);
+        _finishProduction(row, Status.Cancelled);
+        emit ProductionCancelled(chipId);
+        reforgeCredit[row.owner] += row.creditUsed;
+        IERC20(address(sil)).safeTransfer(row.owner, row.paidSil - row.creditUsed);
+        _sendExternalFee(row, row.owner);
+        materials.restoreFabrication(row.owner, batches[chipId].cells, photoMaskCost(row.node), row.calibrated);
     }
 
     function _sendExternalFee(Chip storage row, address receiver) internal {
@@ -365,6 +505,19 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
         delete nativeFeeRefunds[msg.sender];
         (bool ok,) = recipient.call{value: amount}("");
         if (!ok) revert InvalidFabrication();
+    }
+
+    function chipAvailable(uint256 id) public view returns (bool) {
+        Chip storage row = chips[id];
+        return row.status == Status.Active && !row.blackbox && block.timestamp >= row.auditLockUntil
+            && block.timestamp >= row.probeUntil && !IProbeLocks(arena).hasPendingProbe(id);
+    }
+
+    function moveChip(uint256 id, address previous, address next) external nonReentrant {
+        if (msg.sender != address(chipNFT) || chips[id].owner != previous) revert Unauthorized();
+        if (!chipAvailable(id) || next == address(exchange)) revert BusyChip();
+        mining.settleTransfer(id, previous);
+        chips[id].owner = next;
     }
 
     function effectiveHashrate(uint256 chipId) public view returns (uint256) {
@@ -410,7 +563,7 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
 
     function meltForReforge(uint256 chipId) external nonReentrant {
         Chip storage row = chips[chipId];
-        _requireExitable(row);
+        _requireExitable(chipId, row);
         _stopRig(chipId, row, Status.Melted);
         uint256 amount = row.lockedSil;
         row.lockedSil = 0;
@@ -420,9 +573,10 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
 
     function requestWithdrawMelt(uint256 chipId) external nonReentrant {
         Chip storage row = chips[chipId];
-        _requireExitable(row);
+        _requireExitable(chipId, row);
         _stopRig(chipId, row, Status.Annealing);
         row.withdrawAt = uint64(block.timestamp + ANNEALING);
+        emit AnnealingStarted(chipId, row.withdrawAt);
     }
 
     function claimWithdrawMelt(uint256 chipId) external nonReentrant {
@@ -432,6 +586,7 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
                 || block.timestamp < row.auditLockUntil
         ) revert Unready();
         row.status = Status.Melted;
+        chipNFT.retire(chipId);
         uint256 amount = row.lockedSil;
         row.lockedSil = 0;
         IERC20(address(sil)).safeTransfer(msg.sender, amount);
@@ -440,7 +595,7 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
 
     function instantWithdrawMelt(uint256 chipId) external nonReentrant {
         Chip storage row = chips[chipId];
-        _requireExitable(row);
+        _requireExitable(chipId, row);
         _stopRig(chipId, row, Status.Melted);
         uint256 amount = row.lockedSil;
         row.lockedSil = 0;
@@ -450,12 +605,15 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
         emit Melted(chipId, 2, amount - tax);
     }
 
-    function _requireExitable(Chip storage row) internal view {
+    function _requireExitable(uint256 id, Chip storage row) internal view {
         if (row.owner != msg.sender || row.status != Status.Active) revert Unauthorized();
-        if (block.timestamp < row.auditLockUntil) revert BusyChip();
+        if (block.timestamp < row.auditLockUntil || (address(boardRules) != address(0) && IProbeLocks(arena).hasPendingProbe(id))) revert BusyChip();
     }
 
-    function _freeSlot(Chip storage row) internal {
+    /// @dev Both callers require Pending and transition out of it exactly once.
+    function _finishProduction(Chip storage row, Status next) private {
+        row.status = next;
+        --pendingRigCount;
         if (row.mounted) --usedSlots[row.motherboard];
     }
 
@@ -467,8 +625,8 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
         rigIndexPlusOne[replacement] = index;
         rigs.pop();
         delete rigIndexPlusOne[chipId];
+        if (next != Status.Annealing) chipNFT.retire(chipId);
         row.status = next;
-        _freeSlot(row);
     }
 
     function chargeMetalShield(uint256 chipId) external nonReentrant {
@@ -501,7 +659,10 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
         Chip storage row = chips[chipId];
         if (!row.blackbox || block.timestamp >= row.auditLockUntil) revert InvalidFabrication();
         if (row.status == Status.Active) _stopRig(chipId, row, Status.Slashed);
-        else if (row.status == Status.Annealing) row.status = Status.Slashed;
+        else if (row.status == Status.Annealing) {
+            row.status = Status.Slashed;
+            chipNFT.retire(chipId);
+        }
         else revert InvalidFabrication();
         amount = row.lockedSil;
         row.lockedSil = 0;

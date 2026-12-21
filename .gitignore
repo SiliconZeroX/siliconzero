@@ -29,6 +29,7 @@ artifacts/
 output/
 *.tsbuildinfo
 next-env.d.ts
+/frontend/public/season0/
 
 # Local tooling and editor files
 .tools/

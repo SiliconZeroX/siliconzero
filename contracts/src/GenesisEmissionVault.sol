@@ -6,6 +6,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {SILToken} from "./SILToken.sol";
+import {Test1BoardRulesV2} from "./Test1BoardRulesV2.sol";
 
 interface IGenesisClockClient {
     function genesis() external view returns (address);
@@ -26,6 +27,7 @@ contract GenesisEmissionVault is Ownable, ReentrancyGuard {
     uint256 public constant GENESIS_BOARD_MILESTONE = 1_000;
 
     SILToken public immutable sil;
+    Test1BoardRulesV2 public immutable boardRules;
     address public immutable genesisAdministrator;
     address public genesisScheduleRelay;
     IGenesisRegistry public launchRegistry;
@@ -55,6 +57,8 @@ contract GenesisEmissionVault is Ownable, ReentrancyGuard {
     constructor(address administrator) Ownable(administrator) {
         genesisAdministrator = administrator;
         sil = new SILToken();
+        // The production catalog cannot be selected or replaced by an administrator.
+        if (block.chainid == 196) boardRules = new Test1BoardRulesV2();
     }
 
     function setGenesisStartTime(uint256 startTime) external {
@@ -103,6 +107,15 @@ contract GenesisEmissionVault is Ownable, ReentrancyGuard {
         if (address(launchRegistry) == address(0)) revert InvalidLaunchRegistry();
         count = launchRegistry.registeredCount();
         if (count < GENESIS_BOARD_MILESTONE) revert GenesisMilestoneNotMet();
+        if (block.chainid == 196) {
+            if (!boardRules.ready() || address(boardRules.REGISTRY().miningPool()) != miners) {
+                revert InvalidLaunchRegistry();
+            }
+            (, count,) = boardRules.totals();
+            if (count < GENESIS_BOARD_MILESTONE || !boardRules.hasActiveBoards(GENESIS_BOARD_MILESTONE)) {
+                revert GenesisMilestoneNotMet();
+            }
+        }
     }
 
     /// @notice Wire the materials contract once, so both entry points can set this same clock.

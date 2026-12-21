@@ -20,7 +20,6 @@ export class LiveRegistryError extends Error {}
 export type LiveSnapshot = {
   blockNumber: bigint;
   registeredCount: bigint;
-  registeredWeight?: bigint;
   miningPool?: Address;
   dividendPool?: Address;
   externalDividendPool?: Address;
@@ -40,7 +39,7 @@ export type LiveToken = {
   feeBps: number;
   marketOpen: boolean;
   tier: number | null;
-  // Registry weights have four decimal places. An unregistered Test1 has weight 0.
+  // The legacy Registry read only cross-checks activation (zero vs nonzero). V2 settles in boardRules.
   genesisHashrate: bigint | null;
 };
 
@@ -74,11 +73,10 @@ export async function readLiveSnapshot(): Promise<LiveSnapshot> {
   if (chainId !== xLayer.id || block.number === null) throw new LiveRegistryError("The configured RPC did not return an X Layer Mainnet block.");
   const blockNumber = block.number;
   const registryContract = { address: deployment.registry, abi: test1RegistryAbi, blockNumber } as const;
-  const [registryCode, collection, registeredCount, registeredWeight, miningPool, dividendPool, externalDividendPool, arena] = await Promise.all([
+  const [registryCode, collection, registeredCount, miningPool, dividendPool, externalDividendPool, arena] = await Promise.all([
     client.getCode({ address: deployment.registry, blockNumber }),
     client.readContract({ ...registryContract, functionName: "collection" }),
     client.readContract({ ...registryContract, functionName: "registeredCount" }),
-    client.readContract({ ...registryContract, functionName: "totalRegisteredWeight" }).catch(() => undefined),
     client.readContract({ ...registryContract, functionName: "miningPool" }).catch(() => undefined),
     client.readContract({ ...registryContract, functionName: "dividendPool" }).catch(() => undefined),
     client.readContract({ ...registryContract, functionName: "externalDividendPool" }).catch(() => undefined),
@@ -87,7 +85,7 @@ export async function readLiveSnapshot(): Promise<LiveSnapshot> {
   if (!registryCode || registryCode === "0x" || !isAddressEqual(collection, TCT1_ADDRESS)) {
     throw new LiveRegistryError("The configured registry does not match the official X Layer Test1 collection.");
   }
-  const registryStatus = { blockNumber, registeredCount, registeredWeight, miningPool, dividendPool, externalDividendPool, arena };
+  const registryStatus = { blockNumber, registeredCount, miningPool, dividendPool, externalDividendPool, arena };
   // Core Step 1 exports the proposed vault before the one-time pool binding.
   // Keep Registry operations available, never trust this vault as a launch signal.
   if (miningPool === zeroAddress) return {

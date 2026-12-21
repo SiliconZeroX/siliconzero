@@ -9,6 +9,7 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {GenesisEmissionVault} from "./GenesisEmissionVault.sol";
 import {SILToken} from "./SILToken.sol";
 import {IBoardSettlement, TCT1MotherboardRegistry} from "./TCT1MotherboardRegistry.sol";
+import {BoardWeightSource} from "./BoardWeightSource.sol";
 import {BoardRewardAccounting} from "./BoardRewardAccounting.sol";
 
 interface IHashrateSource {
@@ -30,7 +31,7 @@ interface IHashrateSource {
 
 /// @notice A shared mining accumulator for board weights and normalized fabrication cohorts.
 /// @dev Decay changes at UTC midnight. A chip expires after 540 daily cohort boundaries.
-contract ActiveHashratePool is Ownable, ReentrancyGuard, IBoardSettlement {
+contract ActiveHashratePool is Ownable, ReentrancyGuard, IBoardSettlement, BoardWeightSource {
     using SafeERC20 for IERC20;
     using BoardRewardAccounting for BoardRewardAccounting.Ledger;
 
@@ -62,14 +63,13 @@ contract ActiveHashratePool is Ownable, ReentrancyGuard, IBoardSettlement {
         address landlord;
         uint32 landlordVersion;
         uint16 rentBps;
-        uint8 rentIndex;
+        uint256 rentIndex;
         address probe;
         uint256 probeEndEpoch;
     }
 
     GenesisEmissionVault public immutable genesis;
     SILToken public immutable sil;
-    TCT1MotherboardRegistry public immutable registry;
     IHashrateSource public source;
     uint256 public lastCheckpoint;
     uint256 public lastSettledEpoch;
@@ -84,7 +84,28 @@ contract ActiveHashratePool is Ownable, ReentrancyGuard, IBoardSettlement {
     mapping(uint256 => mapping(uint256 => uint256)) private probeEndIndex;
     mapping(uint256 => Rig) private positions;
     mapping(address => uint256) private liquidReward;
-    mapping(uint256 => uint256[]) private rentedRigs;
+
+    // Finished chips may outlive arbitrarily many subsequent jobs on the same production slot.
+    // Keep a dense, one-based list per registration without iterating or deleting it on a transfer.
+    struct RentBook {
+        uint256 count;
+        uint256 cursor;
+        uint256 sweepEnd;
+        uint256 bookedRent;
+        mapping(uint256 => uint256) chipAt;
+    }
+
+    uint256 public constant RENT_PAGE_SIZE = 16;
+    mapping(uint256 => RentBook) private rentedRigs;
+
+    // A voluntary exit snapshots two live cohorts in O(1). Deferred pages preserve their
+    // split through that boundary. A transfer never creates a claim for the old landlord.
+    struct RentalExit {
+        uint256 dayPlusOne;
+        uint256 current;
+        uint256 previous;
+    }
+    mapping(uint256 => mapping(uint32 => RentalExit)) private rentalExits;
 
     bytes32[] private liveDesigns;
     mapping(bytes32 => uint256) private liveDesignIndex;
@@ -99,10 +120,9 @@ contract ActiveHashratePool is Ownable, ReentrancyGuard, IBoardSettlement {
     error CheckpointBehind();
     event Checkpoint(uint256 indexed timestamp, uint256 rewards, uint256 totalWeight);
 
-    constructor(GenesisEmissionVault emission, TCT1MotherboardRegistry boards, address admin) Ownable(admin) {
+    constructor(GenesisEmissionVault emission, TCT1MotherboardRegistry boards, address admin) Ownable(admin) BoardWeightSource(emission, boards) {
         genesis = emission;
         sil = emission.sil();
-        registry = boards;
         lastCheckpoint = block.timestamp;
     }
 
@@ -135,8 +155,8 @@ contract ActiveHashratePool is Ownable, ReentrancyGuard, IBoardSettlement {
         }
         uint256 target = block.timestamp;
         uint256 cursor = lastCheckpoint;
-        uint256 boardWeight = live ? registry.totalRegisteredWeight() : 0;
-        if (live) boardRewards.spread(0, boardWeight);
+        uint256 boardWeight = live ? totalBoardWeight() : 0;
+        if (live) _spread(boardRewards, 0, boardWeight);
 
         for (uint256 step; step < MAX_CHECKPOINT_STEPS && cursor < target; ++step) {
             uint256 day = cursor / 1 days;
@@ -196,7 +216,7 @@ contract ActiveHashratePool is Ownable, ReentrancyGuard, IBoardSettlement {
         if (total == 0) return;
 
         uint256 boardAmount = Math.mulDiv(amount, boardUnits, total);
-        boardRewards.spread(boardAmount, boardWeight);
+        _spread(boardRewards, boardAmount, boardWeight);
         uint256 rigScale = (amount - boardAmount) * CREDIT_SCALE;
         uint256 rigWeight = total - boardUnits;
         if (rigWeight != 0 && rigScale != 0) {
@@ -278,14 +298,13 @@ contract ActiveHashratePool is Ownable, ReentrancyGuard, IBoardSettlement {
             rentBps != 0 && registry.activeHolder(landlordBoard) == landlord
                 && registry.registrationVersion(landlordBoard) == landlordVersion
         ) {
-            uint256[] storage rented = rentedRigs[landlordBoard];
-            if (rented.length >= 5) revert InvalidRig();
-            rented.push(chipId);
+            RentBook storage rented = rentedRigs[landlordBoard];
+            rig.rentIndex = ++rented.count;
+            rented.chipAt[rig.rentIndex] = chipId;
             rig.landlordBoard = landlordBoard;
             rig.landlord = landlord;
             rig.landlordVersion = landlordVersion;
             rig.rentBps = rentBps;
-            rig.rentIndex = uint8(rented.length);
         }
     }
 
@@ -335,6 +354,16 @@ contract ActiveHashratePool is Ownable, ReentrancyGuard, IBoardSettlement {
         supersededIndex[design][era] = eras[era].index;
         eras[era].bonus -= designEraBonus[design][era];
         delete designEraBonus[design][era];
+    }
+
+    /// @dev Preserve every fraction in the seller's ledger. The rig keeps its age and rent schedule.
+    function settleTransfer(uint256 chipId, address seller) external onlySource nonReentrant {
+        _requireCurrent();
+        Rig storage rig = positions[chipId];
+        if (rig.base == 0 || seller == address(0)) revert InvalidRig();
+        _settle(rig);
+        liquidReward[seller] += rig.ownerCredit;
+        rig.ownerCredit = 0;
     }
 
     function deactivateRig(uint256 chipId) external onlySource nonReentrant {
@@ -387,11 +416,16 @@ contract ActiveHashratePool is Ownable, ReentrancyGuard, IBoardSettlement {
         end = lastCheckpoint / 1 days >= rig.expiryDay ? expiredRigIndex[rig.expiryDay] : eras[era].index;
         uint256 from = rig.paidIndex;
         uint256 gross = _rigGross(rig, era, from, end);
-        if (
-            rig.rentBps != 0 && registry.activeHolder(rig.landlordBoard) == rig.landlord
-                && registry.registrationVersion(rig.landlordBoard) == rig.landlordVersion
-        ) {
-            rent = Math.mulDiv(gross, rig.rentBps, 10_000);
+        if (rig.rentBps != 0) {
+            RentalExit storage closed = rentalExits[rig.landlordBoard][rig.landlordVersion];
+            if (closed.dayPlusOne != 0) {
+                uint256 day = closed.dayPlusOne - 1;
+                uint256 cutoff = day >= rig.expiryDay ? end : (era == day / DECAY_DAYS ? closed.current : closed.previous);
+                rent = Math.mulDiv(_rigGross(rig, era, from, Math.min(cutoff, end)), rig.rentBps, 10_000);
+            } else if (registry.activeHolder(rig.landlordBoard) == rig.landlord
+                && registry.registrationVersion(rig.landlordBoard) == rig.landlordVersion) {
+                rent = Math.mulDiv(gross, rig.rentBps, 10_000);
+            }
         }
         if (rig.probe != address(0)) {
             uint256 cutoff = end;
@@ -423,33 +457,64 @@ contract ActiveHashratePool is Ownable, ReentrancyGuard, IBoardSettlement {
             uint256 payableRent = rentCredit / CREDIT_SCALE;
             rig.rentRemainder = rentCredit % CREDIT_SCALE;
             if (payableRent != 0) {
-                scaledRigLiability -= payableRent * CREDIT_SCALE;
-                boardRewards.credit(rig.landlordBoard, payableRent);
+                if (rentalExits[rig.landlordBoard][rig.landlordVersion].dayPlusOne != 0) {
+                    liquidReward[rig.landlord] += payableRent * CREDIT_SCALE;
+                } else {
+                    rentedRigs[rig.landlordBoard].bookedRent += payableRent;
+                }
             }
         }
+        if (
+            rig.rentIndex != 0
+                && (lastCheckpoint / 1 days >= rig.expiryDay
+                    || registry.registrationVersion(rig.landlordBoard) != rig.landlordVersion)
+        ) _detachRent(rig);
+    }
+
+    /// @notice Next zero-based rental range [cursor, end) included in claimBoard and boardCredits.
+    function rentPage(uint256 tokenId) public view returns (uint256 count, uint256 cursor, uint256 end) {
+        RentBook storage rented = rentedRigs[tokenId];
+        count = rented.count;
+        cursor = rented.cursor;
+        // New jobs join the following sweep so continuous production cannot starve older rigs.
+        uint256 limit = cursor == 0 ? count : Math.min(rented.sweepEnd, count);
+        end = Math.min(cursor + RENT_PAGE_SIZE, limit);
+    }
+
+    /// @notice Book another bounded page for a landlord without withdrawing or changing the payee.
+    function settleBoardRent(uint256 tokenId) external nonReentrant {
+        _requireCurrent();
+        _settleBoardRent(tokenId);
     }
 
     function _settleBoardRent(uint256 tokenId) private {
-        uint256[] storage rented = rentedRigs[tokenId];
-        for (uint256 i; i < rented.length; ++i) {
-            _settle(positions[rented[i]]);
+        RentBook storage rented = rentedRigs[tokenId];
+        (uint256 count, uint256 cursor, uint256 end) = rentPage(tokenId);
+        if (cursor == 0 && count > end) rented.sweepEnd = count;
+        // Expired rigs swap the last entry into their slot. Visit the original page in reverse.
+        for (uint256 i = end; i > cursor; --i) {
+            _settle(positions[rented.chipAt[i]]);
         }
+        rented.cursor = end < rented.count && end < rented.sweepEnd ? end : 0;
     }
 
     function _detachRent(Rig storage rig) private {
         uint256 index = rig.rentIndex;
         if (index == 0) return;
-        _dropRent(rig);
-        uint256[] storage rented = rentedRigs[rig.landlordBoard];
-        uint256 replacement = rented[rented.length - 1];
-        if (index != rented.length) {
-            rented[index - 1] = replacement;
-            positions[replacement].rentIndex = uint8(index);
+        // A previous version may have occupied the same index as a current rental.
+        if (registry.registrationVersion(rig.landlordBoard) == rig.landlordVersion) {
+            RentBook storage rented = rentedRigs[rig.landlordBoard];
+            uint256 last = rented.count;
+            if (index != last) {
+                uint256 replacement = rented.chipAt[last];
+                rented.chipAt[index] = replacement;
+                positions[replacement].rentIndex = index;
+            }
+            delete rented.chipAt[last];
+            rented.count = last - 1;
+            if (rented.cursor >= rented.count) rented.cursor = 0;
         }
-        rented.pop();
-    }
-
-    function _dropRent(Rig storage rig) private {
+        // Recycle the sub-wei remainder through the normal undistributed-balance checkpoint.
         scaledRigLiability -= rig.rentRemainder;
         rig.rentRemainder = 0;
         rig.rentIndex = 0;
@@ -467,31 +532,49 @@ contract ActiveHashratePool is Ownable, ReentrancyGuard, IBoardSettlement {
         if (address(registry.miningPool()) != address(this)) return 0;
         _requireCurrent();
         _settleBoardRent(tokenId);
-        amount = boardRewards.take(tokenId, registry.registrationVersion(tokenId), registry.genesisHashrate(tokenId));
+        uint256 rent = rentedRigs[tokenId].bookedRent;
+        rentedRigs[tokenId].bookedRent = 0;
+        scaledRigLiability -= rent * CREDIT_SCALE;
+        amount = rent + boardRewards.take(tokenId, registry.registrationVersion(tokenId), boardWeightOf(tokenId));
         if (amount != 0) IERC20(address(sil)).safeTransfer(msg.sender, amount);
     }
 
     function onBoardChanged(uint256 tokenId, uint32 nextVersion, uint256 oldWeight) external nonReentrant {
         if (msg.sender != address(registry)) revert Unauthorized();
         _requireCurrent();
-        uint256[] storage rented = rentedRigs[tokenId];
-        for (uint256 i; i < rented.length; ++i) {
-            Rig storage rig = positions[rented[i]];
-            _settle(rig);
-            _dropRent(rig);
+        RentBook storage book = rentedRigs[tokenId];
+        if (book.count != 0 || book.bookedRent != 0) {
+            address holder = registry.activeHolder(tokenId);
+            if (holder != address(0)) {
+                if (book.count != 0) {
+                    uint256 day = lastCheckpoint / 1 days;
+                    uint256 era = day / DECAY_DAYS;
+                    rentalExits[tokenId][nextVersion - 1] = RentalExit(
+                        day + 1, eras[era].index, era == 0 ? 0 : eras[era - 1].index
+                    );
+                }
+                liquidReward[holder] += book.bookedRent * CREDIT_SCALE;
+            } else if (book.bookedRent != 0) {
+                scaledRigLiability -= book.bookedRent * CREDIT_SCALE;
+                boardRewards.credit(tokenId, book.bookedRent);
+            }
+            book.bookedRent = 0;
+            book.count = 0;
+            book.cursor = 0;
         }
-        delete rentedRigs[tokenId];
-        boardRewards.changePosition(tokenId, nextVersion, oldWeight, registry.totalRegisteredWeight() - oldWeight);
+        oldWeight = genesis.isGenesisLive() ? _priorWeight(tokenId, oldWeight) : 0;
+        boardRewards.changePosition(tokenId, nextVersion, oldWeight, totalBoardWeight() - oldWeight, address(boardRules) != address(0));
     }
 
     function boardCredits(uint256 tokenId, uint32 version) external view returns (uint256) {
         if (version != registry.registrationVersion(tokenId)) return 0;
-        uint256 boardWeight = registry.genesisHashrate(tokenId);
+        uint256 boardWeight = boardWeightOf(tokenId);
         if (boardWeight == 0) return 0;
-        uint256 amount = boardRewards.pending(tokenId, version, boardWeight);
-        uint256[] storage rented = rentedRigs[tokenId];
-        for (uint256 i; i < rented.length; ++i) {
-            Rig storage rig = positions[rented[i]];
+        uint256 amount = boardRewards.pending(tokenId, version, boardWeight) + rentedRigs[tokenId].bookedRent;
+        RentBook storage rented = rentedRigs[tokenId];
+        (, uint256 cursor, uint256 end) = rentPage(tokenId);
+        for (uint256 i = end; i > cursor; --i) {
+            Rig storage rig = positions[rented.chipAt[i]];
             (, uint256 rent,,) = _pending(rig);
             amount += (rent + rig.rentRemainder) / CREDIT_SCALE;
         }

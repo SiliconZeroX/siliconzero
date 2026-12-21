@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#060b12">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+  <title>先锋季经营台 · SiliconZero</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 21V9l6-6h12 M28 11v12l-6 6H10' stroke='white' stroke-width='3' fill='none'/%3E%3Cpath d='M30 2l-9 9H11l10 10H11l-9 9' stroke='%233ce5ef' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="season.js"></script>
+  <script defer src="ui.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap line head">
+      <div class="row identity">
+        <a class="brand" href="/#litho"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 21V9l6-6h12 M28 11v12l-6 6H10" stroke="currentColor"/><path d="M30 2l-9 9H11l10 10H11l-9 9" stroke="#35dfee"/></svg>Silicon<em>Zero</em></a>
+        <a id="back" href="/#litho">← 返回主站</a>
+      </div>
+      <div class="row tools">
+        <div class="locale" id="locale" role="group"><button lang="zh-CN" data-lang="zh">中文</button><button lang="en" data-lang="en">EN</button></div>
+        <label class="small" for="actor" id="actorLabel">模拟账户</label>
+        <select id="actor"></select>
+        <button id="reset" type="button">重置</button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="line disclosure"><span><b id="local">本地模拟</b><span id="warning">不连接钱包 · 无真实资产 · 积分不可兑换</span></span><span id="sync"></span></div>
+    <section class="hero">
+      <div class="intro">
+        <div class="tag">SiliconZero　/　Season 00</div>
+        <h1 id="title">先锋季经营台</h1>
+        <p id="prompt"></p>
+      </div>
+      <div id="model" aria-hidden="true"></div>
+      <div class="clock">
+        <div class="line"><span id="period"></span><strong id="date"></strong></div>
+        <div id="timeline" aria-hidden="true"></div>
+        <div class="row" id="advance">
+          <button data-step="1" class="primary">推进 1 天 →</button>
+          <button data-step="7">+ 7 天</button>
+          <button data-step="28">+ 28 天</button>
+        </div>
+      </div>
+    </section>
+    <section id="overview"></section>
+    <nav id="tabs"></nav>
+    <noscript>请开启 JavaScript 运行本地经营台。 Enable JavaScript to open the simulator.</noscript>
+    <div id="view"></div>
+    <footer id="footer"></footer>
+  </main>
+  <div role="status" aria-live="polite" id="notice"></div>
+</body>
+</html>

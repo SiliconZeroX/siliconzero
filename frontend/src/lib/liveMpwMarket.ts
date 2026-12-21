@@ -3,10 +3,12 @@ import { TCT1_ADDRESS, xLayer, xLayerClient as client } from "@/config/chains";
 import { liveDeployment } from "@/config/prelaunch";
 import { fabOccupancyAbi, miningConnectionsAbi, tapeCodeTest1Abi, test1RegistryAbi } from "./abis";
 import { readBoardReport } from "./registryIndex";
+import { productionSlots, type MpwTerms } from "./test1Rules";
+import { readVerifiedBoardRules } from "./liveBoardRules";
 
 const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
 const LAST_TEST1_ID = 10_000;
-const SMALL_BATCH_SIZE = 400;
+const SMALL_BATCH_SIZE = 96;
 const fabSetting = process.env.NEXT_PUBLIC_FAB_ENGINE_ADDRESS?.trim();
 
 export class LiveMpwMarketError extends Error {}
@@ -34,8 +36,7 @@ export type LiveMpwMarketSnapshot = {
 
 type MarketOccupancy = { occupancy: "verified"; fab: Address } | { occupancy: "unconfigured" | "unavailable"; fab: null };
 type MarketContext = { registry: Address; blockNumber: bigint; registeredCount: bigint } & MarketOccupancy;
-type MpwInfo = readonly [holder: Address, slots: number, yieldBps: number, feeBps: number, open: boolean];
-type Candidate = { tokenId: bigint; info: MpwInfo };
+type Candidate = { tokenId: bigint; info: MpwTerms };
 
 async function resolveFab(registry: Address, blockNumber: bigint): Promise<MarketOccupancy> {
   if (fabSetting && (!isAddress(fabSetting) || isAddressEqual(fabSetting, zeroAddress))) {
@@ -61,6 +62,7 @@ async function resolveFab(registry: Address, blockNumber: bigint): Promise<Marke
     client.getCode({ address: source, blockNumber }),
     client.readContract({ ...fabContract, functionName: "boards" }),
     client.readContract({ ...fabContract, functionName: "mining" }),
+    readVerifiedBoardRules(registry, [mining, source], blockNumber),
   ]);
   return fabCode && fabCode !== "0x" && isAddressEqual(fabRegistry, registry) && isAddressEqual(fabMining, mining)
     ? { occupancy: "verified", fab: source }
@@ -95,38 +97,38 @@ async function readMarketContext(): Promise<MarketContext> {
   }
 }
 
-function validListing([holder, slots, , feeBps]: MpwInfo) {
-  return !isAddressEqual(holder, zeroAddress) && slots > 0 && slots <= 5 && feeBps >= 1_000 && feeBps <= 1_500;
+function validListing([holder, , , feeBps]: MpwTerms) {
+  return !isAddressEqual(holder, zeroAddress) && feeBps >= 1_000 && feeBps <= 1_500;
 }
 
-function listingWithOccupancy(tokenId: bigint, info: MpwInfo, usedSlots: bigint | null, blockNumber: bigint): LiveMpwListing {
-  const [holder, slots, yieldBps, feeBps] = info;
-  const availableSlots = usedSlots === null ? null : usedSlots >= BigInt(slots) ? 0 : slots - Number(usedSlots);
+function listingWithOccupancy(tokenId: bigint, info: MpwTerms, blockNumber: bigint, fabInfo?: MpwTerms, used?: bigint): LiveMpwListing {
+  const [holder, , yieldBps, feeBps] = info;
+  const { slots, usedSlots } = productionSlots(TCT1_ADDRESS, tokenId, info, fabInfo, used);
+  const availableSlots = usedSlots === null ? null : slots - Number(usedSlots);
   return { tokenId, holder, slots, yieldBps, feeBps, usedSlots, availableSlots, blockNumber };
 }
 
-async function readListing(tokenId: bigint, context: MarketContext): Promise<LiveMpwListing | null> {
+async function readListing(tokenId: bigint, context: MarketContext, account?: Address): Promise<LiveMpwListing | null> {
   const { registry, blockNumber, fab } = context;
   const info = await client.readContract({
     address: registry, abi: test1RegistryAbi, functionName: "mpwInfo", args: [tokenId], blockNumber,
   });
   const [holder, , , , open] = info;
-  if (!open) return null;
+  if (!open && (!account || !isAddressEqual(holder, account))) return null;
   if (!validListing(info)) throw new LiveMpwMarketError("The registry returned invalid listing details.");
-  const [owner, usedSlots] = await Promise.all([
+  const [owner, fabInfo, usedSlots] = await Promise.all([
     client.readContract({ address: TCT1_ADDRESS, abi: tapeCodeTest1Abi, functionName: "ownerOf", args: [tokenId], blockNumber }),
-    fab
-      ? client.readContract({ address: fab, abi: fabOccupancyAbi, functionName: "usedSlots", args: [tokenId], blockNumber }).catch(() => null)
-      : Promise.resolve(null),
+    fab ? client.readContract({ address: fab, abi: fabOccupancyAbi, functionName: "mpwInfo", args: [tokenId], blockNumber }).catch(() => undefined) : undefined,
+    fab ? client.readContract({ address: fab, abi: fabOccupancyAbi, functionName: "usedSlots", args: [tokenId], blockNumber }).catch(() => undefined) : undefined,
   ]);
   if (!isAddressEqual(owner, holder)) throw new LiveMpwMarketError("Test1 ownership disagrees with the listing at this block.");
-  return listingWithOccupancy(tokenId, info, usedSlots, blockNumber);
+  return listingWithOccupancy(tokenId, info, blockNumber, fabInfo, usedSlots);
 }
 
-export async function readLiveMpwListing(tokenId: bigint): Promise<LiveMpwListing | null> {
+export async function readLiveMpwListing(tokenId: bigint, account?: Address): Promise<LiveMpwListing | null> {
   const context = await readMarketContext();
   try {
-    return await readListing(tokenId, context);
+    return await readListing(tokenId, context, account);
   } catch (error) {
     if (error instanceof LiveMpwMarketError) throw error;
     throw new LiveMpwMarketError("The Test1 owner or current MPW configuration could not be read. Try again.", { cause: error });
@@ -149,19 +151,24 @@ async function verifyListings(candidates: Candidate[], context: MarketContext, s
   for (let i = 0; i < candidates.length; i += SMALL_BATCH_SIZE) {
     signal.throwIfAborted();
     const batch = candidates.slice(i, i + SMALL_BATCH_SIZE);
-    const [owners, used] = await Promise.all([
+    const [owners, terms, used] = await Promise.all([
       client.multicall({ ...options, contracts: batch.map(({ tokenId }) => ({
         address: TCT1_ADDRESS, abi: tapeCodeTest1Abi, functionName: "ownerOf", args: [tokenId],
       }) as const) }).catch(() => []),
+      fab ? client.multicall({ ...options, contracts: batch.map(({ tokenId }) => ({
+        address: fab, abi: fabOccupancyAbi, functionName: "mpwInfo", args: [tokenId],
+      }) as const) }).catch(() => []) : Promise.resolve([]),
       fab ? client.multicall({ ...options, contracts: batch.map(({ tokenId }) => ({
         address: fab, abi: fabOccupancyAbi, functionName: "usedSlots", args: [tokenId],
       }) as const) }).catch(() => []) : Promise.resolve([]),
     ]);
     batch.forEach(({ tokenId, info }, index) => {
       const owner = owners[index];
+      const fabInfo = terms[index];
       const slots = used[index];
       if (owner?.status === "success" && isAddressEqual(owner.result, info[0])) {
-        listings.push(listingWithOccupancy(tokenId, info, slots?.status === "success" ? slots.result : null, blockNumber));
+        listings.push(listingWithOccupancy(tokenId, info, blockNumber,
+          fabInfo?.status === "success" ? fabInfo.result : undefined, slots?.status === "success" ? slots.result : undefined));
       }
     });
   }

@@ -4,23 +4,27 @@
 
 ```powershell
 npm ci --prefix examples --ignore-scripts
-node --test ops/infra.test.mjs
+node --test ops/*.test.mjs
 node ops/mainnet.mjs --snapshot
 node ops/quicknet.mjs --health
 ```
 
 ## 1. 核心部署与中断复核
 
-先在 `contracts/` 以 `xlayer196` 配置运行手册中的只读模拟。保持 `ALLOW_CORE_V12_BROADCAST=false` 与 `ALLOW_QUICKNET_BIND=false`。回到根目录后执行下列操作。
+先在 `contracts/` 以 `xlayer196` 配置运行手册中的只读模拟。生产计划使用独立编译缓存并关闭动态测试链接，避免测试辅助字节码混入构造参数复核。保持 `ALLOW_CORE_V12_BROADCAST=false` 与 `ALLOW_QUICKNET_BIND=false`。回到根目录后执行下列操作。
 
 ```powershell
 $plan = 'contracts/broadcast/DeployXLayer.s.sol/196/dry-run/run-latest.json'
 node ops/mainnet.mjs --candidate $plan
 ```
 
-- 工具从本次构建产物、固定部署者和起始 nonce 重建 10 笔 CREATE 的初始化字节码和参数，以及 9 笔装配调用的全部 calldata。额外核对 Genesis 内部创建的 SILToken，不接受额外顶层交易、非零转账、错链、Registry 写入、排程或提前释放。首次模拟未证明当前 nonce 仍然可用。
+- 工具从本次构建产物、固定部署者和起始 nonce 重建 10 笔 CREATE 的初始化字节码和参数，以及 9 笔装配调用的全部 calldata。核对 8 个内部 CREATE 的名称、地址及含参数的初始化代码，不接受额外顶层交易、非零转账、错链、Registry 写入、排程或提前释放。首次模拟未证明当前 nonce 仍然可用。
+- 第 2 笔由 Genesis 创建 SILToken 和 Test1BoardRulesV2。第 6 笔由 SiliconMaterials1155 依次创建 EconomicPolicy、ProcessGenerations。第 7 笔起工厂必须引用同一对实例。第 7 笔创建的工厂内部新建 SiliconChip、ChipExchange，SiliconChip 内部新建 ChipArtwork。第 15 笔才由材料合约在 `wire` 内创建 GameplayModuleRegistry，绑定同一工厂。三个扩展合约均使用材料合约的第 9 个构造参数作为治理地址。
+- 每次改动后对照 `settlementBuild` 中的规则、金库、三池、流片、材料、三个扩展合约和三个芯片子合约的编译哈希。相同代码在不同 nonce 或不同治理地址下仍有相同指纹，构造参数另由候选交易校验。指纹变化后重跑目录、单测、分叉和候选清单校验，废弃上版签名计划。
 - 将当次源码版本、编译产物、原始 dry-run JSON 和复核输出保存在仓库外。候选地址和摘要随 nonce 变化。重新构建或部署者发出其他交易后重新复核。
 - 第 17 和 18 笔分别是 Quicknet 的 `bindFab` 与 `bindArena`，会改变已部署适配器且各只能调用一次。即使 Registry 未绑定，也必须单独审阅。部署脚本为正式流程追加了 `ALLOW_QUICKNET_BIND`、`REVIEWED_FAB_ADDRESS`、`REVIEWED_IRIS_ADDRESS`，只有批准了本次目标地址后才可使用。脚本的模拟保护无法替代独立签署页面或外部工具的逐笔校验。
+
+未设置 `EXTENSION_GOVERNANCE` 时，仅离线候选检查允许用部署者占位，输出 `governancePlaceholder: true`。**占位计划不能签署。** 正式复核前在同一终端设定已独立核实的多签公开地址，重新运行只读模拟并生成新候选清单。即使使用空回执数组，`--receipts` 也要求显式配置独立多签，并在同一区块检查合约代码、`getThreshold()` 至少为 2 且不超过签署人数、`getOwners()` 不重复且不含零地址或多签本身。接口返回值无法证明签署人独立性，仍需另核对实现、签署人和授权模块。
 
 准备一个**仓库外**的 JSON 数组，仅放按 nonce 排序的已确认交易哈希，首笔前可用 `[]` 检查起始 nonce。复核到中途遇到失败、缺失、重组或待处理交易，应停止并查明情况。
 
@@ -31,7 +35,34 @@ node ops/mainnet.mjs --candidate $plan --receipts $receipts
 
 确认 `verifiedReceiptCount`、`nextToReview` 后，仅从原计划恢复未完成的后续步骤。工具逐个比对原始输入、发送方、nonce、成功回执、当前规范区块哈希及已创建合约代码，检查双方绑定和已部署赛道。部分完成时还要求 latest、pending 两个 nonce 均等于下一笔。若第 17 笔已完成，应明确核对现有工厂，再单独复核 Arena。禁止从头重跑、盲用缓存续发或自动替换卡住的交易。工具不代签任何剩余步骤。
 
-19 笔全部确认后，Registry 仍应保持空绑定。另行批准、完成并核实 Registry 的 `setArena` 和 `setRewardPools` 后才运行以下只读检查。若只完成一次绑定，完整配置检查会失败，需人工检查该阶段的回执。
+19 笔全部确认后，Registry 仍应保持空绑定。V2 迁移需要另行审核绑定、同步和导入。先在根目录用同一区块生成本地复核清单。不要提交或公开名单。
+
+```powershell
+node --no-warnings ops/test1-index.mjs --block 78804239
+```
+
+在 PowerShell 中可用同一份快照复现隔离分叉。不要在 CI 日志中打印完整 JSON。仿真组在本地快照内模拟绑定、同步、分批导入与工单完工，再回滚。创世时钟保持为零，结算分支通过本地余额与模拟门控测试。真实计时与双资产出款另由单元测试覆盖。
+
+```powershell
+$s = node --no-warnings ops/test1-index.mjs --block 78804239 | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$s.ids.Count) { throw 'Invalid Test1 snapshot' }
+$env:TEST1_FORK_HEIGHT = [string]$s.height
+$env:TEST1_FORK_IDS = $s.ids -join ','
+$env:TEST1_FORK_WEIGHT = [string]$s.sum
+$env:TEST1_FORK_SLOT_COUNT = [string]$s.slots
+$env:FOUNDRY_PROFILE = 'xlayer196'
+Push-Location contracts
+try {
+  forge test -vvv --threads 1 --match-contract '^Test1BoardSettlementForkTest$' --fork-url xlayer_mainnet --fork-block-number $env:TEST1_FORK_HEIGHT
+} finally {
+  Pop-Location
+  Remove-Item Env:TEST1_FORK_HEIGHT, Env:TEST1_FORK_IDS, Env:TEST1_FORK_WEIGHT, Env:TEST1_FORK_SLOT_COUNT, Env:FOUNDRY_PROFILE
+}
+```
+
+省略 `--block` 可读取当前区块。工具核验全量 ID、区块高度、哈希和登记总数。输出包含 `stale`、有效算力 `sum`（H/s）、`slots` 和每批最多 64 张的未签名 `batches`。每批均无目标地址。历史快照仅用于复现。
+
+将来经批准并核实 Registry 的 `setArena` 和 `setRewardPools` 后，重新核对最新持有权，对确实失效的登记单独处理 `syncBoard`，重扫后由出资方调用规则合约的 `importBoards`。核对目标为创世金库与三池、流片共同返回的 `boardRules()`，核验代码及目录摘要。登记人无须重新签名。导入可重试，不能由名单指定权重。复核 `totals()` 与 `sum × 10,000`，确认 `ready()` 后再运行以下只读检查。若只完成一次绑定或登记导入不全，完整配置检查会失败。
 
 ```powershell
 node ops/mainnet.mjs --candidate $plan --receipts $receipts --bound

@@ -4,6 +4,8 @@ on:
     paths:
       - 'contracts/**'
       - 'ops/**'
+      - 'experiments/**'
+      - 'frontend/src/data/test1Catalog.ts'
       - '.github/workflows/infra-review.yml'
       - 'examples/package*.json'
   push:
@@ -11,6 +13,9 @@ on:
     paths:
       - 'contracts/**'
       - 'ops/**'
+      - 'experiments/**'
+      - 'frontend/src/data/test1Catalog.ts'
+      - 'examples/package*.json'
       - '.github/workflows/infra-review.yml'
   workflow_dispatch:
 
@@ -35,10 +40,10 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@v1
         with:
           version: v1.7.1
-      - name: Check recovery and relayer invariants
+      - name: Check recovery, relayer invariants and offline experiments
         run: |
           npm ci --prefix examples --ignore-scripts
-          node --test ops/infra.test.mjs
+          node --test ops/*.test.mjs experiments/season0/season.test.cjs experiments/eda-acceptance/check.test.mjs
       - name: Install contract dependencies
         working-directory: contracts
         run: forge install --no-git OpenZeppelin/openzeppelin-contracts@v5.0.2 foundry-rs/forge-std@v1.9.6
@@ -64,15 +69,40 @@ jobs:
           XLAYER_AUDIT_WITNESS_2NM: '0x00000000000000000000000000000000000000000000000000000000040d15f8'
         run: |
           set -eo pipefail
+          # Keep holder traces and unsigned deployment addresses off public CI logs.
+          umask 077
           check_fork () {
             local expected="$1"
             shift
-            forge test -vvv --threads 1 "$@" | tee "$RUNNER_TEMP/fork.log"
-            grep -Eq "${expected} tests? passed, 0 failed, 0 skipped" "$RUNNER_TEMP/fork.log"
+            echo "Checking $*"
+            forge test --threads 1 "$@" > "$RUNNER_TEMP/fork.log" 2>&1
+            grep -Eo "(^|[[:space:]])${expected} tests? passed, 0 failed, 0 skipped" "$RUNNER_TEMP/fork.log"
           }
           check_fork 3 --match-contract '^XLayer196QuicknetRehearsalTest$' --fork-url xlayer_mainnet --fork-block-number 78057560
           check_fork 2 --match-test 'testXLayer1952ConfirmedQuicknetFabricationAndIrisAudit|testFork1952SelfEnrollmentAndAuthenticRouterRequest' --fork-url xlayer_testnet --fork-block-number 48366166
-          check_fork 1 --match-contract '^XLayerPreLaunchRehearsalTest$' --fork-url xlayer_mainnet
-          forge script script/DeployXLayer.s.sol:DeployXLayer --rpc-url xlayer_mainnet --sender "$DEPLOYER_ADDRESS" -vvv
-          node ../ops/mainnet.mjs --candidate broadcast/DeployXLayer.s.sol/196/dry-run/run-latest.json
+          # Derive the compatibility sample from the same pinned, active snapshot as settlement.
+          export TEST1_FORK_HEIGHT=79056479
+          snapshot="$RUNNER_TEMP/test1-index.json"
+          node --no-warnings ../ops/test1-index.mjs --block "$TEST1_FORK_HEIGHT" > "$snapshot"
+          EXTENSION_SAMPLE_TEST1=$(node --input-type=module - "$snapshot" <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { lookupTest1Profile } from '../frontend/src/data/test1Catalog.ts';
+          const { batches } = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          const sample = batches.flatMap(batch => batch.ids).find(id => lookupTest1Profile(id));
+          if (!sample) throw new Error('Missing eligible active board in pinned snapshot');
+          console.log(sample);
+          NODE
+          )
+          export EXTENSION_SAMPLE_TEST1
+          check_fork 3 --match-contract '^XLayerPreLaunchRehearsalTest$' --fork-url xlayer_mainnet --fork-block-number "$TEST1_FORK_HEIGHT"
+          TEST1_FORK_IDS=$(jq -er '.ids | join(",")' "$snapshot")
+          TEST1_FORK_WEIGHT=$(jq -er '.sum' "$snapshot")
+          TEST1_FORK_SLOT_COUNT=$(jq -er '.slots' "$snapshot")
+          export TEST1_FORK_IDS TEST1_FORK_WEIGHT TEST1_FORK_SLOT_COUNT
+          check_fork 1 --match-contract '^Test1BoardSettlementForkTest$' --fork-url xlayer_mainnet --fork-block-number "$TEST1_FORK_HEIGHT"
+          export FOUNDRY_DYNAMIC_TEST_LINKING=false
+          export FOUNDRY_CACHE_PATH=cache/xlayer196-plan
+          forge script script/DeployXLayer.s.sol:DeployXLayer --rpc-url xlayer_mainnet --sender "$DEPLOYER_ADDRESS" > "$RUNNER_TEMP/plan.log" 2>&1
+          node ../ops/mainnet.mjs --candidate broadcast/DeployXLayer.s.sol/196/dry-run/run-latest.json > "$RUNNER_TEMP/review.json" 2> "$RUNNER_TEMP/review.log"
+          jq '{chain, gas, registryCalls, genesisActivationCalls}' "$RUNNER_TEMP/review.json"
           node ../ops/quicknet.mjs --health

@@ -1,5 +1,6 @@
 import { lookupTest1Profile, type Test1Profile } from "@/data/test1Catalog";
-import type { NetlistProof } from "./tapeNetlist";
+import { isAddressEqual, zeroAddress, type Address } from "viem";
+import { TEST1_COLLECTION, type NetlistProof } from "./tapeNetlist";
 
 // V2 never supplies ownership, activation status or the terms of an on-chain MPW listing.
 export const registryCapacity = [1, 2, 3, 5] as const;
@@ -11,6 +12,19 @@ export const rarityNames = [
 export function test1Rules(tokenId: bigint) {
   const profile = lookupTest1Profile(Number(tokenId));
   return profile && { ...profile, weight: profile.nand + profile.latch };
+}
+
+export type MpwTerms = readonly [holder: Address, slots: number, yieldBps: number, feeBps: number, open: boolean];
+
+// The original Registry owns the terms, but its tier-based capacity never enters a V2 quote.
+// Only an engine that agrees with the release catalog and the same-block terms can attest occupancy.
+export function productionSlots(collection: Address, tokenId: bigint, registry: MpwTerms, fab?: MpwTerms, used?: bigint) {
+  const slots = isAddressEqual(collection, TEST1_COLLECTION) ? test1Rules(tokenId)?.slots : undefined;
+  const [holder, , bonus, fee, open] = registry;
+  const verified = slots && fab && used !== undefined && used >= 0n && used <= BigInt(slots)
+    && !isAddressEqual(holder, zeroAddress) && isAddressEqual(fab[0], holder)
+    && fab[1] === slots && fab[2] === bonus && fab[3] === fee && fab[4] === open && fee >= 1_000 && fee <= 1_500;
+  return { slots: slots ?? 0, usedSlots: verified ? used : null };
 }
 
 export function matchesProfile(tokenId: bigint, profile: Test1Profile, proof: NetlistProof) {

@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { audit, expected, resume, snapshot, verifyStage } from './mainnet.mjs';
+import { audit, expected, governanceAddress, resume, settlementBuild, snapshot, verifyGovernance, verifyStage } from './mainnet.mjs';
 import { decide, monitor, plan, signature } from './quicknet.mjs';
-import { deployer, quicknet, registry, viem } from './chain.mjs';
+import { collection, deployer, quicknet, registry, viem } from './chain.mjs';
 
 const prior = { now:132n, published:130n, target:0n, anchored:0n, height:600n, deadline:1000n };
 const status = changes => decide({ ...prior, ...changes }).state;
@@ -63,6 +63,12 @@ test('a stale registration blocks the launch snapshot, including noncontiguous I
   const good=await snapshot(c,block);
   assert.equal(good.GENESIS_ACTIVE_BITMAP.length,2502);
   assert.equal(good.GENESIS_ACTIVE_BITMAP.slice(-2),'80');
+  assert.equal(good.eligible,1000);
+  c.multicall=async({contracts})=>contracts.map(({args:[id]})=>id<=999n||id===4692n?deployer:viem.zeroAddress);
+  const excluded=await snapshot(c,block);
+  assert.equal(excluded.active,1000);
+  assert.equal(excluded.eligible,999);
+  assert.equal(excluded.GENESIS_ACTIVE_BITMAP,undefined);
   c.multicall=async()=>[];
   await assert.rejects(snapshot(c,block));
 });
@@ -92,15 +98,50 @@ test('watcher remains idle until bound and deduplicates shared fabrication and p
   assert.equal(log.filter(row=>row.unsigned).length,1);
   assert.equal(simulations,1);
 });
+const renderChild = (first, second, last = first) =>
+  viem.concatHex(['0x61', ...[first, second, last].map(address => viem.padHex(address, {size:32}))]);
 function stub(name) {
   const types = {
     UniswapV2PolExecutor:'aaaaa', GenesisEmissionVault:'a', ActiveHashratePool:'aaa',
-    TCT1DividendPool:'aa', POLBuybackVault:'aaaaa', SiliconMaterials1155:'aaaaauua',
+    TCT1DividendPool:'aa', POLBuybackVault:'aaaaa', SiliconMaterials1155:'aaaaauuaa',
+    EconomicPolicy:'a', ProcessGenerations:'aa', GameplayModuleRegistry:'aa', ChipExchange:'aa',
     LithoFabEngine:'aaaaaaaappa', IRISHuntArena:'a', PoADParetoAndIP:'aaaa', EDABountyMarket:'aa',
   };
   const inputs = [...(types[name]??'')].map(id=>({type:{a:'address',u:'uint256',p:'uint256[2]'}[id]}));
-  return {abi:[{type:'constructor',inputs}],bytecode:{object:'0x60006000'}};
+  const deployedBytecode = ['SiliconChip','ChipExchange'].includes(name) ? {
+    object:renderChild(viem.zeroAddress,viem.zeroAddress),
+    immutableReferences:{'12':[{start:1,length:32},{start:65,length:32}], '19':[{start:33,length:32}]},
+  } : {object:'0x61'};
+  return {abi:[{type:'constructor',inputs}],bytecode:{object:'0x60006000'},deployedBytecode};
 }
+const governance='0x'+'ab'.repeat(20);
+test('only an offline rehearsal permits a deployer placeholder for extension governance', async ()=>{
+  assert.equal(governanceAddress(undefined),deployer);
+  assert.equal(governanceAddress(viem.getAddress(governance),true),governance);
+  for (const bad of ['', '0x42', viem.zeroAddress]) assert.throws(()=>governanceAddress(bad));
+  for (const bad of [undefined, deployer]) assert.throws(()=>governanceAddress(bad,true));
+  const source={getThreshold:2n,getOwners:[deployer,registry,collection]};
+  const c={
+    getCode:async()=> '0x6012',
+    readContract:async({address,functionName,blockNumber})=>{
+      assert.equal(address,governance);
+      assert.equal(blockNumber,31n);
+      return source[functionName];
+    },
+  };
+  assert.deepEqual(await verifyGovernance(c,governance,31n),{threshold:2n,ownerCount:3});
+  for (const bad of [1n,4n]) {
+    source.getThreshold=bad;
+    await assert.rejects(verifyGovernance(c,governance,31n),/threshold/);
+  }
+  source.getThreshold=2n;
+  for (const bad of [viem.getAddress(deployer),viem.zeroAddress,governance]) {
+    source.getOwners=[deployer,bad];
+    await assert.rejects(verifyGovernance(c,governance,31n),/owners/);
+  }
+  c.getCode=async()=> '0x';
+  await assert.rejects(verifyGovernance(c,governance,31n),/code/);
+});
 test('resume requires exact successful canonical receipts and matching pending nonce', async ()=>{
   const review=expected(9n,stub), step=review.steps[0];
   const hash='0x'+'11'.repeat(32);
@@ -117,26 +158,151 @@ test('stage 1 refuses an already bound Registry', async ()=>{
   await assert.rejects(verifyStage({readContract:async({functionName})=>functionName==='collection'
     ? '0x0e91460d6823c711643e650a9a4c0cc21de41614' : deployer}, {}, 0, false, {number:1n}), /Unexpected/);
 });
-test('manifest rejects altered CREATE bytes, Registry writes, extra calls and changed target',()=>{
-  const review=expected(9n,stub);
+test('stage checks shared policy and generations after construction and modules only after wire',async()=>{
+  const {addresses:a}=expected(9n,stub,governance);
+  const block={number:12n,hash:'0xff'};
+  const pool={registry,genesis:a.genesis,sil:a.sil,boardRules:a.rules};
+  const zero=viem.zeroAddress;
+  const state={
+    [registry]:{administrator:deployer,collection,arena:zero,miningPool:zero,dividendPool:zero,externalDividendPool:zero},
+    [quicknet]:{fab:zero,arena:zero},
+    [a.genesis]:{sil:a.sil,boardRules:a.rules,launchRegistry:registry,genesisScheduleRelay:a.materials,
+      miners:a.mining,pareto:a.pareto,genesisStartTime:0n,genesisLocked:false,announcedGenesisTime:0n,releasedEpochs:0n},
+    [a.sil]:{genesis:a.genesis},[a.rules]:{REGISTRY:registry},
+    [a.mining]:{...pool,source:a.fab},[a.dividends]:pool,[a.vault]:pool,
+    [a.materials]:{policy:a.policy,generations:a.generations,modules:zero,engine:a.fab,arena:a.iris},
+    [a.policy]:{governance},[a.generations]:{governance,genesis:a.genesis},
+    [a.fab]:{boardRules:a.rules,policy:a.policy,generations:a.generations,chipNFT:a.chipNFT,exchange:a.exchange},
+    [a.chipNFT]:{factory:a.fab,artwork:a.artwork},
+    [a.exchange]:{chips:a.chipNFT,currency:a.sil},
+  };
+  const codes = {
+    [a.rules]:stub('Test1BoardRulesV2').deployedBytecode.object,
+    [a.chipNFT]:renderChild(a.fab,a.artwork),
+    [a.artwork]:stub('ChipArtwork').deployedBytecode.object,
+    [a.exchange]:renderChild(a.chipNFT,a.sil),
+  };
+  const c={getBlock:async()=>block,getCode:async({address,blockNumber})=>{
+      assert.equal(blockNumber,block.number);
+      return codes[address];
+    },
+    readContract:async({address,blockNumber,functionName})=>{
+      assert.equal(blockNumber,block.number);
+      assert.ok(Object.hasOwn(state[address],functionName));
+      return state[address][functionName];
+    }};
+  const check=done=>verifyStage(c,a,done,false,block,stub);
+  const valid = codes[a.chipNFT];
+  codes[a.chipNFT]=undefined;
+  await check(6);
+  await assert.rejects(check(7),/SiliconChip runtime size/);
+  codes[a.chipNFT]=valid;
+  await check(7);await check(14);
+  for (const [address, bad, error] of [
+    [a.chipNFT,renderChild(deployer,a.artwork),/SiliconChip constructor/],
+    [a.chipNFT,renderChild(a.fab,a.artwork,registry),/SiliconChip runtime mismatch/],
+    [a.artwork,'0x62',/ChipArtwork runtime mismatch/],
+    [a.exchange,renderChild(a.chipNFT,registry),/ChipExchange constructor/],
+    [a.exchange,renderChild(a.chipNFT,a.sil,registry),/ChipExchange runtime mismatch/],
+  ]) {
+    const original=codes[address];
+    codes[address]=bad;
+    await assert.rejects(check(7),error);
+    codes[address]=original;
+  }
+  state[a.materials].modules=a.modules;
+  await assert.rejects(check(14),/Unexpected/);
+  state[a.modules]={governance,fab:a.fab};
+  await check(15);
+  for(const [address,fields] of [[a.materials,['policy','generations','modules']], [a.fab,['policy','generations','chipNFT','exchange']],
+    [a.chipNFT,['factory','artwork']], [a.exchange,['chips','currency']],
+    [a.policy,['governance']], [a.generations,['governance','genesis']], [a.modules,['governance','fab']]]) {
+    for (const field of fields) {
+      const old=state[address][field];state[address][field]=deployer;
+      await assert.rejects(check(15),/Unexpected/);
+      state[address][field]=old;
+    }
+  }
+});
+function dryRun(configured) {
+  const review=expected(9n,stub,configured);
+  const a=review.addresses;
+  const child=(contractName,nonce,args,from=a.materials)=>({
+    transactionType:'CREATE',contractName,
+    address:viem.getContractAddress({from,nonce}),
+    initCode:viem.concatHex([stub().bytecode.object,viem.encodeAbiParameters(args.map(()=>({type:'address'})),args)]),
+  });
+  const children={
+    1:[
+      {transactionType:'CREATE',contractName:'SILToken',address:a.sil,initCode:stub().bytecode.object},
+      {transactionType:'CREATE',contractName:'Test1BoardRulesV2',address:a.rules,initCode:stub().bytecode.object},
+    ],
+    5:[child('EconomicPolicy',1n,[configured]),child('ProcessGenerations',2n,[configured,a.genesis])],
+    6:[
+      child('SiliconChip',1n,[],a.fab),
+      child('ChipArtwork',1n,[],a.chipNFT),
+      child('ChipExchange',2n,[a.chipNFT,a.sil],a.fab),
+    ],
+    14:[child('GameplayModuleRegistry',3n,[configured,a.fab])],
+  };
   const run={ chain:196, pending:[], receipts:[], transactions:review.steps.map((s,i)=>({
     contractName:s.name, contractAddress:s.created??s.to,transactionType:s.created?'CREATE':'CALL',
     transaction:{chainId:196,from:deployer,to:s.to,nonce:s.nonce,value:0n,gas:1n,input:s.input},
-    additionalContracts:i===1?[{contractName:'SILToken',address:review.addresses.sil,initCode:stub().bytecode.object}]:[],
+    additionalContracts:children[i]??[],
   }))};
-  assert.equal(audit(run,stub).gas,19n);
+  return run;
+}
+test('manifest rejects altered CREATE bytes, child wiring, governance, Registry writes and extra calls',()=>{
+  const run=dryRun(governance);
+  const review=audit(run,stub,governance);
+  assert.equal(review.gas,19n);
+  assert.equal(review.steps.filter(s=>s.created).length,10);
+  assert.equal(run.transactions.flatMap(t=>t.additionalContracts).length,8);
+  const a=review.addresses;
+  assert.equal(a.artwork,viem.getContractAddress({from:a.chipNFT,nonce:1n}).toLowerCase());
+  assert.equal(review.steps[5].input.slice(-40),governance.slice(2));
+  assert.equal(audit(dryRun(deployer),stub,deployer).gas,19n);
+  assert.throws(()=>audit(run,stub,deployer),/Payload differs for SiliconMaterials1155/);
   for(const mutate of [
     r=>r.transactions[1].transaction.input='0x6060',
+    r=>r.transactions[1].additionalContracts.pop(),
+    r=>r.transactions[1].additionalContracts[1].address=registry,
+    r=>r.transactions[1].additionalContracts[1].initCode='0x6001',
+    r=>r.transactions[5].additionalContracts.reverse(),
+    r=>r.transactions[5].additionalContracts[0].initCode=dryRun(deployer).transactions[5].additionalContracts[0].initCode,
+    r=>r.transactions[5].additionalContracts[1].initCode='0x6001',
+    r=>r.transactions[6].additionalContracts.pop(),
+    r=>r.transactions[6].additionalContracts.reverse(),
+    r=>r.transactions[6].additionalContracts[0].address=a.artwork,
+    r=>r.transactions[6].additionalContracts[1].address=viem.getContractAddress({from:a.fab,nonce:3n}),
+    r=>r.transactions[6].additionalContracts[2].address=a.chipNFT,
+    r=>r.transactions[6].additionalContracts[0].initCode='0x6001',
+    r=>r.transactions[6].additionalContracts[1].initCode='0x6001',
+    r=>r.transactions[6].additionalContracts[2].initCode=viem.concatHex([stub().bytecode.object,
+      viem.encodeAbiParameters([{type:'address'},{type:'address'}],[a.sil,a.chipNFT])]),
+    r=>r.transactions[14].additionalContracts.pop(),
+    r=>r.transactions[14].additionalContracts[0].address=registry,
+    r=>r.transactions[14].additionalContracts[0].initCode='0x6001',
     r=>r.transactions[16].transaction.to=registry,
     r=>r.transactions.push(r.transactions[0]),
     r=>r.transactions[17].transaction.input=r.transactions[16].transaction.input,
   ]){
     const tampered=structuredClone(run);mutate(tampered);
-    assert.throws(()=>audit(tampered,stub));
+    assert.throws(()=>audit(tampered,stub,governance));
   }
 });
+test('settlement fingerprint detects changes to any shared rules consumer',()=>{
+  const build = changed => name => ({bytecode:{object:name===changed?'0x6061':'0x6060'},deployedBytecode:{object:'0x11'}});
+  const base=settlementBuild(build(null));
+  assert.equal(Object.keys(base.hashes).length,13);
+  for (const name of ['SiliconMaterials1155','EconomicPolicy','ProcessGenerations','GameplayModuleRegistry',
+    'SiliconChip','ChipArtwork','ChipExchange'])
+    assert.ok(base.hashes[name]);
+  assert.deepEqual(settlementBuild(build(null)),base);
+  for (const name of Object.keys(base.hashes)) assert.notEqual(settlementBuild(build(name)).digest,base.digest);
+});
 test('operations code cannot send transactions or sign requests',()=>{
-  for (const file of ['mainnet','chain','quicknet']) {
+  for (const file of ['mainnet','chain','quicknet','test1-index']) {
     const text=readFileSync(new URL('./'+file+'.mjs', import.meta.url),'utf8');
     assert.doesNotMatch(text,/eth_send|signTransaction|sendTransaction|sendRawTransaction|writeContract|privateKeyToAccount|createWalletClient/);
   }

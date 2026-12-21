@@ -2,7 +2,7 @@
 
 import { ArrowUpRight, Cpu, RefreshCw } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { formatUnits, isAddress, type Address, type Hash } from "viem";
+import { formatUnits, isAddress, isAddressEqual, type Address, type Hash } from "viem";
 import { xLayer } from "@/config/chains";
 import {
   claimRefund, readRefund, confirmedChipAction, confirmedFabricationId, fabricationAvailable, fabricationNodes, liveFabricationConfigured, LiveFabricationError,
@@ -276,7 +276,11 @@ export function LiveFabricationPanel({ wallet, proof, selectedBoardId }: {
           <Stat label={t("流片费用上限", "Fabrication spending cap")} value={formatUnits(quote.totalSil, 18) + " SIL"} />
           <Stat label={t("外部费用", "External fee")} value={formatUnits(quote.externalFee, quote.payBem ? quote.bemDecimals : 18) + (quote.payBem ? " BEM" : " OKB")} />
         </div>
-        {quote.board && <p className="quiet text-sm">{t("已用 MPW 槽位", "MPW slots used")} {quote.board.used.toString()}/{quote.board.slots} · {t("挂牌房东抽成", "Listed landlord share")} {quote.board.feeBps / 100}%</p>}
+        {quote.board && <p className="quiet text-sm">{t("生产中 / 总槽位", "In use / total production slots")} {quote.board.used.toString()}/{quote.board.slots}
+          {" · "}{t("工单结算或取消即释放", "Released on settlement or cancellation")}{" · "}
+          {connected && isAddressEqual(quote.board.holder, connected.account)
+            ? t("自有主板免租金", "No rent on your own board")
+            : t("挂牌房东抽成", "Listed landlord share") + " " + quote.board.feeBps / 100 + "%"}</p>}
         {quote.blueprint && <p className={quote.blueprint.usable && !quote.blueprint.superseded ? "quiet text-sm" : "amber-text text-sm"}>{
           quote.blueprint.superseded ? t("这份蓝图已被前沿上的新设计替代。", "A newer frontier design has superseded this blueprint.")
             : quote.blueprint.usable ? t("已核对钱包许可与蓝图门数。", "Blueprint authorization and gate count verified.")
@@ -297,7 +301,7 @@ export function LiveFabricationPanel({ wallet, proof, selectedBoardId }: {
             return <li key={String(row.id)} className="inner-card min-w-0 space-y-2">
               <strong className="text-sm">{materialName[String(row.id) as keyof typeof materialName]}</strong>
               <p className="quiet text-sm">{t("库存 / 需用", "Stock / required")} {row.owned?.toString() ?? "—"} / {row.required.toString()}</p>
-              {missing && walletActive && <button type="button" className="button button-secondary w-full" disabled={disabled || !enoughSil}
+              {missing && walletActive && quote.boardEligible && <button type="button" className="button button-secondary w-full" disabled={disabled || !enoughSil}
                 onClick={() => void execute({ kind: allowBuy ? "buyMaterial" : "approveMaterial", id: row.id })}>
                 {allowBuy ? t("购买 1 件", "Buy one") : t("授权 1 件金额", "Approve one")} · {formatUnits(row.price, 18)} SIL
               </button>}
@@ -400,7 +404,7 @@ function ChipExit({ chip, disabled, execute }: {
       {review === "instant" && <p>{t("永久销毁", "Permanent burn")} {formatUnits(chip.exits.tax, 18)} SIL</p>}
       {review === "reforge" && <p>{t("重铸额度只能抵扣协议消费，无法提回钱包。", "Reforge credit is for protocol purchases only and cannot be withdrawn.")}</p>}
       {review === "anneal" && <p>{t("到期后需再签署一笔领取交易。", "A second claim transaction is required at maturity.")}</p>}
-      {review !== "withdraw" && <p className="amber-text">{t("确认后立即停止该芯片挖矿并释放槽位，无法撤销。", "Stops mining and frees this slot permanently.")}</p>}
+      {review !== "withdraw" && <p className="amber-text">{t("确认后立即停止该芯片挖矿，无法撤销。", "This permanently stops the chip from mining.")}</p>}
       <div className="inline-actions"><button className="button button-primary" disabled={disabled} onClick={() => void execute({kind: review, chipId: chip.id})}>{t("核对并请求钱包确认", "Review in wallet")}</button>
         <button className="button button-secondary" disabled={disabled} onClick={() => setReview(undefined)}>{t("取消", "Cancel")}</button></div>
     </div>}
