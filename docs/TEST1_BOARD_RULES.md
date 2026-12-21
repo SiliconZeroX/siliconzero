@@ -67,10 +67,11 @@ IDs outside the published designs have zero weight and zero slots.
    A stale position cannot claim while ownership differs. Its weight stays
    reserved until `syncBoard`, removal or re-registration. A sale followed
    by a return before observation cannot be detected by this Registry.
-5. Reconcile all IDs before announcement and again before locking. The
-   production vault checks live ownership of at least 1,000 eligible IDs
-   at both transactions. Only these milestone checks traverse the bitmap.
-   A notice of at least 48 hours is required. No batches start the clock.
+5. Reconcile all IDs before scheduling. The vault checks that the bound
+   V2 index is ready and at least one eligible board still has its registered
+   owner. There is no fixed public milestone or notice period. The administrator
+   may announce a time voluntarily. If announced, the final lock must match it.
+   Only a separate one-time schedule for a future timestamp starts the clock.
 
 Unclaimed credits from an outgoing version return to remaining boards.
 If it was the last board, V2 holds those credits separately until another
