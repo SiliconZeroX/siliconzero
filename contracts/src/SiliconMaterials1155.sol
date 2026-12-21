@@ -18,6 +18,10 @@ interface IGenesisPolVault {
     function recordGenesisStarterPack(address asset, uint256 amount) external payable;
 }
 
+import {EconomicPolicy} from "./EconomicPolicy.sol";
+import {ProcessGenerations} from "./ProcessGenerations.sol";
+import {GameplayModuleRegistry} from "./GameplayModuleRegistry.sol";
+
 contract SiliconMaterials1155 is ERC1155, Ownable, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
@@ -30,6 +34,9 @@ contract SiliconMaterials1155 is ERC1155, Ownable, ReentrancyGuard {
     uint256 public constant SCRAP = 7;
     uint256 public constant WAD = 1 ether;
 
+    EconomicPolicy public immutable policy;
+    ProcessGenerations public immutable generations;
+    GameplayModuleRegistry public modules;
     IERC20 public immutable sil;
     GenesisEmissionVault public immutable genesis;
     IERC20 public immutable bem;
@@ -57,8 +64,11 @@ contract SiliconMaterials1155 is ERC1155, Ownable, ReentrancyGuard {
         address activePool,
         uint256 nativePackPrice,
         uint256 bemPackPrice,
-        address admin
+        address admin,
+        address extensionGovernance
     ) ERC1155("") Ownable(admin) {
+        policy = new EconomicPolicy(extensionGovernance);
+        generations = new ProcessGenerations(extensionGovernance, emission);
         genesis = emission;
         sil = emission.sil();
         bem = bemToken;
@@ -73,6 +83,8 @@ contract SiliconMaterials1155 is ERC1155, Ownable, ReentrancyGuard {
         if (engine != address(0) || fab.code.length == 0 || hunt.code.length == 0) revert Unauthorized();
         engine = fab;
         arena = hunt;
+        // Discovery starts empty. No extension can become an ERC1155 operator through registration.
+        modules = new GameplayModuleRegistry(policy.governance(), fab);
     }
 
     function genesisStartTime() public view returns (uint256) {
@@ -120,7 +132,7 @@ contract SiliconMaterials1155 is ERC1155, Ownable, ReentrancyGuard {
         ) {
             price = price * 80 / 100;
         }
-        return price;
+        return price * policy.materialBps(id) / 10_000;
     }
 
     function buy(uint256 id, uint256 maxPrice, bool useReforgeCredit) external nonReentrant {

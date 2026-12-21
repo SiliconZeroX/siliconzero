@@ -9,6 +9,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 import {SILToken} from "./SILToken.sol";
 import {GenesisEmissionVault} from "./GenesisEmissionVault.sol";
 import {IBoardSettlement, TCT1MotherboardRegistry} from "./TCT1MotherboardRegistry.sol";
+import {BoardWeightSource} from "./BoardWeightSource.sol";
 import {BoardRewardAccounting} from "./BoardRewardAccounting.sol";
 
 interface IPolExecutor {
@@ -27,7 +28,7 @@ interface IPolExecutor {
     ) external payable returns (IERC20 lpToken, uint256 lpAmount);
 }
 
-contract POLBuybackVault is Ownable, ReentrancyGuard, IBoardSettlement {
+contract POLBuybackVault is Ownable, ReentrancyGuard, IBoardSettlement, BoardWeightSource {
     using SafeERC20 for IERC20;
     using BoardRewardAccounting for BoardRewardAccounting.Ledger;
 
@@ -38,7 +39,6 @@ contract POLBuybackVault is Ownable, ReentrancyGuard, IBoardSettlement {
     GenesisEmissionVault public immutable genesis;
     IERC20 public immutable bem;
     IPolExecutor public immutable executor;
-    TCT1MotherboardRegistry public immutable registry;
     mapping(address => uint256) public genesisPolReserve;
     mapping(address => uint256) public lastBuybackAt;
     mapping(address => BoardRewardAccounting.Ledger) private dividendsByAsset;
@@ -60,12 +60,11 @@ contract POLBuybackVault is Ownable, ReentrancyGuard, IBoardSettlement {
         IPolExecutor execution,
         TCT1MotherboardRegistry boards,
         address admin
-    ) Ownable(admin) {
+    ) Ownable(admin) BoardWeightSource(GenesisEmissionVault(silToken.genesis()), boards) {
         sil = silToken;
         genesis = GenesisEmissionVault(silToken.genesis());
         bem = bemToken;
         executor = execution;
-        registry = boards;
     }
 
     receive() external payable {}
@@ -134,7 +133,7 @@ contract POLBuybackVault is Ownable, ReentrancyGuard, IBoardSettlement {
         if (previousSil < silForLiquidity) revert InvalidRevenue();
         uint256 previousExternal = _balance(asset);
         lastBuybackAt[asset] = block.timestamp;
-        dividendsByAsset[asset].spread(dividends, _dividendWeight());
+        _spread(dividendsByAsset[asset], dividends, _dividendWeight());
 
         if (asset != address(0)) bem.forceApprove(address(executor), swap);
         executor.buySIL{value: asset == address(0) ? swap : 0}(asset, swap, minSilOut, deadline);
@@ -186,29 +185,31 @@ contract POLBuybackVault is Ownable, ReentrancyGuard, IBoardSettlement {
     function assignDividends(address asset) external nonReentrant {
         if (!genesis.isGenesisLive()) return;
         _balance(asset);
-        dividendsByAsset[asset].spread(0, _dividendWeight());
+        _spread(dividendsByAsset[asset], 0, _dividendWeight());
     }
 
     function _dividendWeight() internal view returns (uint256) {
         if (address(registry.externalDividendPool()) != address(this) || !genesis.isGenesisLive()) return 0;
-        return registry.totalRegisteredWeight();
+        return totalBoardWeight();
     }
 
-    function onBoardChanged(uint256 tokenId, uint32 nextVersion, uint256 oldWeight) external {
+    function onBoardChanged(uint256 tokenId, uint32 nextVersion, uint256 oldWeight) external nonReentrant {
         if (msg.sender != address(registry)) revert InvalidRevenue();
         bool started = genesis.isGenesisLive();
-        uint256 totalWeight = started ? registry.totalRegisteredWeight() : 0;
-        if (!started) oldWeight = 0;
+        uint256 totalWeight = started ? totalBoardWeight() : 0;
+        oldWeight = started ? _priorWeight(tokenId, oldWeight) : 0;
         _changePosition(address(0), tokenId, nextVersion, oldWeight, totalWeight);
         if (address(bem) != address(0)) _changePosition(address(bem), tokenId, nextVersion, oldWeight, totalWeight);
+        // The canonical Registry calls this pool last, before committing its new version.
+        if (address(boardRules) != address(0)) boardRules.stageChange(tokenId, nextVersion);
     }
 
     function _changePosition(address asset, uint256 tokenId, uint32 nextVersion, uint256 oldWeight, uint256 totalWeight)
         internal
     {
         BoardRewardAccounting.Ledger storage rewards = dividendsByAsset[asset];
-        rewards.spread(0, totalWeight);
-        rewards.changePosition(tokenId, nextVersion, oldWeight, totalWeight - oldWeight);
+        _spread(rewards, 0, totalWeight);
+        rewards.changePosition(tokenId, nextVersion, oldWeight, totalWeight - oldWeight, address(boardRules) != address(0));
     }
 
     function claimDividend(address asset, uint256 tokenId) external nonReentrant returns (uint256 amount) {
@@ -217,8 +218,8 @@ contract POLBuybackVault is Ownable, ReentrancyGuard, IBoardSettlement {
         if (registry.activeHolder(tokenId) != msg.sender) revert InvalidRevenue();
         if (address(registry.externalDividendPool()) != address(this)) return 0;
         BoardRewardAccounting.Ledger storage rewards = dividendsByAsset[asset];
-        rewards.spread(0, registry.totalRegisteredWeight());
-        amount = rewards.take(tokenId, registry.registrationVersion(tokenId), registry.genesisHashrate(tokenId));
+        _spread(rewards, 0, totalBoardWeight());
+        amount = rewards.take(tokenId, registry.registrationVersion(tokenId), boardWeightOf(tokenId));
         if (amount == 0) return amount;
         if (asset == address(0)) {
             (bool ok,) = msg.sender.call{value: amount}("");
@@ -231,7 +232,7 @@ contract POLBuybackVault is Ownable, ReentrancyGuard, IBoardSettlement {
 
     function credits(address asset, uint256 tokenId, uint32 version) external view returns (uint256) {
         if (version != registry.registrationVersion(tokenId) || registry.activeHolder(tokenId) == address(0)) return 0;
-        return dividendsByAsset[asset].pending(tokenId, version, registry.genesisHashrate(tokenId));
+        return dividendsByAsset[asset].pending(tokenId, version, boardWeightOf(tokenId));
     }
 
     function accRewardPerWeight(address asset) external view returns (uint256) {

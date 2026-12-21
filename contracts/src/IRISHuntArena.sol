@@ -204,6 +204,10 @@ contract IRISHuntArena is ReentrancyGuard {
         return keccak256(abi.encode(PROBE_COMMITMENT_DOMAIN, block.chainid, address(this), chipId, hunter, nonce, guess, salt));
     }
 
+    function hasPendingProbe(uint256 chipId) external view returns (bool) {
+        return pendingProbes[chipId].hunter != address(0);
+    }
+
     /// @notice Escrow the synthetic challenge fee and commit to one guess before its entropy is available.
     function commitProbe(uint256 chipId, uint256 nonce, bytes32 commitment) external nonReentrant {
         genesis.requireGenesisStarted();

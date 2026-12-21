@@ -15,11 +15,13 @@ library BoardRewardAccounting {
         uint256 accRewardPerWeight;
         uint256 scaledReserve;
         uint256 scaledLiability;
+        uint256 heldExit;
+        uint256 exitId;
         mapping(uint256 => Position) positions;
     }
 
     function balance(Ledger storage self) internal view returns (uint256) {
-        return (self.scaledReserve + self.scaledLiability) / PRECISION;
+        return (self.scaledReserve + self.scaledLiability + self.heldExit) / PRECISION;
     }
 
     function liability(Ledger storage self) internal view returns (uint256) {
@@ -36,6 +38,19 @@ library BoardRewardAccounting {
         self.accRewardPerWeight += increment;
     }
 
+    // Do not let a replacement inherit the last board's unclaimed version by becoming
+    // the first registrant. Release this reserve only to other IDs, preserving any new credit.
+    function releaseExit(Ledger storage self, uint256 totalWeight, uint256 excludedWeight) internal {
+        if (totalWeight <= excludedWeight) return;
+        Position storage excluded = self.positions[self.exitId];
+        uint256 prior = _scaledPending(self, excluded, excludedWeight);
+        self.scaledReserve += self.heldExit;
+        self.heldExit = 0;
+        spread(self, 0, totalWeight - excludedWeight);
+        excluded.scaledCredit = prior;
+        excluded.paidIndex = self.accRewardPerWeight;
+    }
+
     function credit(Ledger storage self, uint256 tokenId, uint256 amount) internal {
         uint256 scaled = amount * PRECISION;
         self.positions[tokenId].scaledCredit += scaled;
@@ -47,11 +62,17 @@ library BoardRewardAccounting {
         uint256 tokenId,
         uint32 nextVersion,
         uint256 oldWeight,
-        uint256 remainingWeight
+        uint256 remainingWeight,
+        bool isolateExit
     ) internal {
         uint256 forfeited = _scaledPending(self, self.positions[tokenId], oldWeight);
         self.scaledLiability -= forfeited;
-        self.scaledReserve += forfeited;
+        if (isolateExit && forfeited != 0 && remainingWeight == 0) {
+            self.exitId = tokenId;
+            self.heldExit += forfeited;
+        } else {
+            self.scaledReserve += forfeited;
+        }
         // Reallocate forfeitures to already enrolled boards before opening the new position.
         spread(self, 0, remainingWeight);
         self.positions[tokenId] = Position(self.accRewardPerWeight, 0, nextVersion);
