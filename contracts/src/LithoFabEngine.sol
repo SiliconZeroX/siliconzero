@@ -279,6 +279,7 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
         uint32 generation;
         uint64 expectedPolicy;
         uint8 lanes;
+        bytes32 expectedLease;
     }
 
     function requestFabrication(Fabrication calldata order, uint256 maxSil)
@@ -287,20 +288,30 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
         nonReentrant
         returns (uint256 chipId)
     {
-        return _request(order, maxSil, Choice(1, policy.version(), 1));
+        return _request(order, maxSil, Choice(1, policy.version(), 1, bytes32(0)));
     }
 
     function requestGeneration(Fabrication calldata order, uint256 maxSil, uint32 generation, uint64 expectedPolicy)
         external payable nonReentrant returns (uint256 chipId)
     {
-        return _request(order, maxSil, Choice(generation, expectedPolicy, 1));
+        return _request(order, maxSil, Choice(generation, expectedPolicy, 1, bytes32(0)));
     }
 
     function requestSpec(Fabrication calldata order, uint8 lanes, uint256 maxSil, uint32 generation, uint64 expectedPolicy)
         external payable nonReentrant returns (uint256)
     {
         if (address(boardRules) == address(0) || lanes == 0 || lanes > 2) revert InvalidFabrication();
-        return _request(order, maxSil, Choice(generation, expectedPolicy, lanes));
+        return _request(order, maxSil, Choice(generation, expectedPolicy, lanes, bytes32(0)));
+    }
+
+    /// @notice Pin the holder, effective rent (zero for own boards) and registration epoch at signing.
+    function requestSpecPinned(
+        Fabrication calldata order, uint8 lanes, uint256 maxSil, uint32 generation, uint64 expectedPolicy,
+        bytes32 expectedLease
+    ) external payable nonReentrant returns (uint256) {
+        if (address(boardRules) == address(0) || lanes == 0 || lanes > 2) revert InvalidFabrication();
+        if (expectedLease == bytes32(0)) revert StaleQuote();
+        return _request(order, maxSil, Choice(generation, expectedPolicy, lanes, expectedLease));
     }
 
     function _request(Fabrication calldata order, uint256 maxSil, Choice memory choice)
@@ -345,7 +356,7 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
         row.paidSil = cost;
         row.blueprint = order.blueprint;
         ++pendingRigCount;
-        if (order.mounted) _reserveSlot(row);
+        if (order.mounted) _reserveSlot(row, choice.expectedLease);
         if (order.calibrated) row.yieldBps = 10_000;
         reforgeCredit[msg.sender] -= order.credit;
         _holdExternalFee(row);
@@ -367,7 +378,7 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
         return boardRules.mpwInfo(tokenId);
     }
 
-    function _reserveSlot(Chip storage row) internal {
+    function _reserveSlot(Chip storage row, bytes32 expectedLease) internal {
         (address holder, uint8 slots, uint16 bonus, uint16 fee, bool open) = mpwInfo(row.motherboard);
         if (holder == address(0) || usedSlots[row.motherboard] >= slots || (!open && holder != msg.sender)) {
             revert InvalidFabrication();
@@ -375,6 +386,12 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
         row.landlord = holder;
         row.motherboardVersion = boards.registrationVersion(row.motherboard);
         row.rentBps = holder == msg.sender ? 0 : fee;
+        // A legacy V2 call may use its own board, never implicitly accept a third-party lease.
+        if (expectedLease == bytes32(0)) {
+            if (holder != msg.sender && address(boardRules) != address(0)) revert StaleQuote();
+        } else if (expectedLease != keccak256(abi.encode(row.motherboard, holder, row.rentBps, row.motherboardVersion))) {
+            revert StaleQuote();
+        }
         row.yieldBps += bonus;
         ++usedSlots[row.motherboard];
     }
@@ -505,6 +522,10 @@ contract LithoFabEngine is Ownable, ReentrancyGuard, IHashrateSource {
         delete nativeFeeRefunds[msg.sender];
         (bool ok,) = recipient.call{value: amount}("");
         if (!ok) revert InvalidFabrication();
+    }
+
+    function lockedSilOf(uint256 id) external view returns (uint256) {
+        return chips[id].lockedSil;
     }
 
     function chipAvailable(uint256 id) public view returns (bool) {

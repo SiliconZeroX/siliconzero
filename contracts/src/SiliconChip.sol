@@ -90,6 +90,6 @@ contract SiliconChip is ERC721 {
     function deliveryReady(uint256 id) external view returns (bool) {
         Recipe storage r = recipes[id];
         return _ownerOf(id) != address(0) && r.lanes != 0 && !r.encumbered && transferNonce[id] == 0
-            && block.timestamp / 1 days == r.issuedAt / 1 days && IChipIssuer(factory).chipAvailable(id);
+            && block.timestamp < uint256(r.issuedAt) + 1 days && IChipIssuer(factory).chipAvailable(id);
     }
 }

@@ -17,6 +17,15 @@ interface IExchangeChip is IERC721 {
     function deliveryReady(uint256 tokenId) external view returns (bool);
 }
 
+interface IChipProduction {
+    function nextChipId() external view returns (uint256);
+    function lockedSilOf(uint256 tokenId) external view returns (uint256);
+}
+
+interface IProducedChip {
+    function factory() external view returns (IChipProduction);
+}
+
 /// @notice Optional market for a fixed chip collection and exact-transfer, non-rebasing ERC20.
 /// @dev No administrator, fees, arbitrary call targets or NFT custody. The collection settles
 /// earned rewards to the old owner at transfer, including the interval between mint and delivery.
@@ -56,6 +65,8 @@ contract ChipExchange is ReentrancyGuard {
     uint256 public escrowed;
     mapping(uint256 tokenId => Listing) public listings;
     mapping(uint256 orderId => Order) public orders;
+    mapping(uint256 orderId => uint256) public minimumLockedSil;
+    mapping(uint256 orderId => uint256) public firstEligibleId;
 
     error InvalidTerms();
     error Unauthorized();
@@ -138,6 +149,20 @@ contract ChipExchange is ReentrancyGuard {
         nonReentrant
         returns (uint256 orderId)
     {
+        return _placeOrder(manufacturer, design, price, expiresAt, 0);
+    }
+
+    /// @notice Require new production after funding, including within the same block, and a backing floor.
+    function placeOrderWithFloor(
+        address manufacturer, bytes32 design, uint256 price, uint64 expiresAt, uint256 minLocked
+    ) external nonReentrant returns (uint256) {
+        if (minLocked == 0) revert InvalidTerms();
+        return _placeOrder(manufacturer, design, price, expiresAt, minLocked);
+    }
+
+    function _placeOrder(address manufacturer, bytes32 design, uint256 price, uint64 expiresAt, uint256 minLocked)
+        private returns (uint256 orderId)
+    {
         if (
             manufacturer == address(0) || manufacturer == msg.sender || manufacturer == address(this) || price == 0
                 || design == bytes32(0) || expiresAt <= block.timestamp
@@ -145,6 +170,10 @@ contract ChipExchange is ReentrancyGuard {
         orderId = nextOrderId++;
         orders[orderId] =
             Order(msg.sender, uint64(block.timestamp), OrderStatus.Funded, manufacturer, expiresAt, design, price, 0);
+        if (minLocked != 0) {
+            minimumLockedSil[orderId] = minLocked;
+            firstEligibleId[orderId] = IProducedChip(address(chips)).factory().nextChipId();
+        }
         escrowed += price;
         _pay(msg.sender, address(this), price);
         emit OrderFunded(orderId, msg.sender, manufacturer, design, price, expiresAt);
@@ -160,6 +189,9 @@ contract ChipExchange is ReentrancyGuard {
                 || chips.issuedAt(tokenId) <= order.openedAt || chips.designOf(tokenId) != order.design
                 || !chips.deliveryReady(tokenId) || chips.tradeState(tokenId) == bytes32(0)
         ) revert WrongProduct();
+        uint256 floor = minimumLockedSil[orderId];
+        if (floor != 0 && (tokenId < firstEligibleId[orderId]
+            || IProducedChip(address(chips)).factory().lockedSilOf(tokenId) < floor)) revert WrongProduct();
         order.status = OrderStatus.Delivered;
         order.deliveredId = tokenId;
         escrowed -= order.price;
