@@ -8,13 +8,15 @@ SiliconZero verifies TapeCode-Test1 circuits on X Layer and turns measured gate 
 | --- | --- |
 | Live Mainnet | [X Layer pre-activation](https://siliconzero.xyz/) |
 | Wallet-free Judge Sandbox | [Open the interactive demo](https://siliconzero.xyz/?demo=1) |
-| Pioneer Season · local simulation | [Fabricate a chip](https://siliconzero.xyz/season0/#fab) · [Trade chips and place orders](https://siliconzero.xyz/season0/#market) |
+| Pioneer Season · X Layer 196 | [Production](https://siliconzero.xyz/#season) · [My chips](https://siliconzero.xyz/#season?tab=assets) · [Listings](https://siliconzero.xyz/#season?tab=market) · [Foundry orders](https://siliconzero.xyz/#season?tab=orders) |
 | Demo Video | YouTube (primary link pending) · [1080p MP4 mirror (2:43)](https://siliconzero.xyz/SiliconZero-Demo-1080p.mp4) |
 | Whitepaper v1.2 | [Chinese PDF](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.2-ZH.pdf) · [English PDF](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.2-EN.pdf) |
 | Whitepaper v1.0 archive | [Chinese PDF](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.0-ZH.pdf) · [English PDF](https://siliconzero.xyz/SiliconZero-Whitepaper-v1.0-EN.pdf) |
 | EDA Bounties | [Mainnet verifier tracks](https://siliconzero.xyz/#eda) · [Wallet-free bounty demo](https://siliconzero.xyz/?demo=1#eda) |
 
-**Try Pioneer Season.** Start a 25nm S order in the factory, advance one simulated day and list the finished chip. Switch to the buyer account to purchase it and choose a power mode. All three accounts share one browser-local ledger. No wallet, signature or real assets are involved. Points cannot be redeemed for SIL. The [season guide](experiments/season0/README.md) covers transfers, repair and weekly reports.
+**Pioneer Season is the mainnet release.** Today, valid Test1 registrations and MPW rental settings are on X Layer. Production, chip transfers, SIL trading and escrow stay locked. The website reads the existing Registry and uses the same production contracts for every participant once Genesis is live. No simulated account, token or order carries over. Legacy season bookmarks redirect to the mainnet workspace.
+
+**Launch authority.** The deployment administrator can lock one future start time after binding, V2 import and ownership checks. Announcement is optional. The displayed registration target cannot start mining. A separate multisig governs bounded expansion. See the [release checks and signing stages](docs/MAINNET_PILOT.md).
 
 ## X Layer Mainnet (Chain ID 196) Deployments
 
@@ -41,7 +43,7 @@ The [Quicknet deployment review](docs/SiliconZero-Quicknet-Deployment-Review.md)
 
 `PreLaunchNetlistScore` is bound immutably to the Registry and returns a fixed 1.0× score (`10_000 bps`). The [Test1 V2 settlement candidate](docs/TEST1_BOARD_RULES.md) preserves registrations and uses NAND + LATCH for mining and all three dividend assets. Official rarity determines 1–5 concurrent production slots. Each mounted order releases its slot at completion or valid cancellation. The mainnet pools remain unbound.
 
-The [extension architecture](docs/EXTENSIBILITY.md) covers bounded pricing, optional process generations and separately versioned game modules. The [G01 candidate and test report](docs/CHIP_OWNERSHIP.md) describe S/M specifications, timed production and ERC-721 ownership. Transfers settle the previous owner's accrued mining credit and preserve the chip's age, rental terms and remaining recovery rights. The candidate restricts trading to eligible open-process chips. These contracts are undeployed. Pioneer Season uses separate simulation parameters.
+The [extension architecture](docs/EXTENSIBILITY.md) covers bounded pricing, optional process generations and separately versioned game modules. The [G01 candidate and test report](docs/CHIP_OWNERSHIP.md) describe S/M specifications, timed production and ERC-721 ownership. Transfers settle the previous owner's accrued mining credit and preserve the chip's age, rental terms and remaining recovery rights. The candidate restricts trading to eligible open-process chips. These contracts are undeployed. The Pioneer workspace requires verified deployment addresses. The current production build has no live foundry addresses.
 
 ## Architecture & Protocol Highlights
 
