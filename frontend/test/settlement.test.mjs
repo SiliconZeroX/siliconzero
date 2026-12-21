@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { registerHooks, stripTypeScriptTypes } from "node:module";
 import { existsSync, readFileSync } from "node:fs";
-import { zeroAddress, getAddress, keccak256, stringToHex } from "viem";
+import { zeroAddress, getAddress, keccak256, stringToHex, toHex } from "viem";
 import { creditSplit, chipExitTerms } from "../src/lib/exitTerms.ts";
 import { quicknetWindow } from "../src/lib/quicknetWindow.ts";
 
@@ -73,6 +73,11 @@ const {xLayerClient:client}=await import("@/config/chains");
 const {readLiveFabricationChip,readRefund,claimRefund,sendLiveChipAction,confirmedChipAction}=await import("@/lib/liveFabrication");
 const {readLiveParetoFrontier,parseTrackNetlist}=await import("@/lib/livePareto");
 const {readProtocol,readJob}=await import("@/lib/protocolMonitor");
+const {readLiveMpwMarket,readLiveMpwListing}=await import("@/lib/liveMpwMarket");
+const {readLiveFabricationQuote,sendLiveFabricationAction}=await import("@/lib/liveFabrication");
+const {readLiveRewardQuote,readLiveRewards,sendLiveRewardClaim}=await import("@/lib/liveRewards");
+const {test1Rules}=await import("@/lib/test1Rules");
+const {TEST1_DIRECTORY_HASH}=await import("@/data/test1Catalog");
 const row = {owner:account,status:2,lockedSil:100n,withdrawAt:0n,auditLockUntil:0n,blackbox:false,node:3,shieldUntil:0n};
 const connection = {account,chainId:196,provider:{request: async({method})=>{
   if(method==="eth_accounts")return [account];
@@ -159,4 +164,125 @@ test("unbound registry shows no liquidity, unlinked Quicknet jobs fail closed",a
   const job=await readJob(1n,fab);
   assert.equal(job.state,"pin");
   assert.equal(job.remaining,226n);
+});
+
+const landlord = ids[15], rules = ids[14];
+const draft = {gates:161,node:3,calibrated:false,payBem:false,boardId:2089n};
+function mockV2(t) {
+  const state = Object.assign(mock(t), {
+    deploymentBlock:1n,registeredCount:1n,isKnown:([id])=>id===2089n,
+    registrations:[landlord,0n,7,10000,1250,2,true],ownerOf:landlord,activeHolder:landlord,
+    boardRules:rules,REGISTRY:registry,DIRECTORY_HASH:"0x"+TEST1_DIRECTORY_HASH,ready:true,
+    genesisHashrate:([id],addr)=>{
+      assert.equal(addr,rules);
+      return BigInt(test1Rules(id).weight)*10000n;
+    },
+    mpwInfo:([id],addr)=>[landlord,addr===fab?test1Rules(id).slots:3,1500,1250,true],
+    usedSlots:0n,fabricationCost:100n,photoMaskCost:2n,openRedlineNode:3,quote:10n,
+    balanceOfBatch:[16n,2n,0n],quoteExternalFee:4n,reforgeCredit:0n,balanceOf:200n,allowance:200n,
+    rentPage:[0n,0n,0n],RENT_PAGE_SIZE:16n,
+  });
+  t.mock.method(client,"getBlockNumber",async()=>200n);
+  t.mock.method(client,"getBalance",async()=>200n);
+  t.mock.method(client,"getLogs",async()=>[{args:{tokenId:2089n}}]);
+  t.mock.method(client,"multicall",async({contracts,blockNumber})=>
+    Promise.all(contracts.map(async c=>({status:"success",result:await client.readContract({...c,blockNumber})}))));
+  return state;
+}
+
+test("V2 factory and market use all five official capacities and only count pending jobs",async t=>{
+  const state=mockV2(t);
+  for(const [index,boardId] of [2089n,5n,2n,43n,87n].entries()){
+    const job={...draft,boardId};
+    state.usedSlots=BigInt(index+1);
+    const full=await readLiveMpwListing(boardId);
+    assert.deepEqual([full.slots,full.availableSlots,full.feeBps,full.yieldBps],[index+1,0,1250,1500]);
+    assert.equal((await readLiveFabricationQuote(job,account)).boardEligible,false);
+    state.usedSlots--;
+    const fresh=await readLiveFabricationQuote(job,account);
+    assert.equal(fresh.boardEligible,true);
+    assert.equal(fresh.board.slots,index+1);
+    assert.equal((await readLiveMpwListing(boardId)).availableSlots,1);
+    if(index===0){
+      const market=await readLiveMpwMarket(new AbortController().signal);
+      assert.equal(market.complete,true);
+      assert.equal(market.listings[0].availableSlots,1);
+      state.usedSlots++;
+      await assert.rejects(()=>sendLiveFabricationAction({kind:"request"},job,fresh,connection,()=>connection,()=>assert.fail()),/quoteChanged/);
+    }
+  }
+});
+
+test("only the owner can use a private V2 board and self-production pays no slot rental",async t=>{
+  const state=mockV2(t);
+  state.mpwInfo=(_,address)=>[landlord,address===fab?1:3,1500,1250,false];
+  assert.equal(await readLiveMpwListing(2089n,account),null);
+  assert.equal((await readLiveMpwListing(2089n,landlord)).slots,1);
+  assert.equal((await readLiveFabricationQuote(draft,account)).boardEligible,false);
+  const own=await readLiveFabricationQuote(draft,landlord);
+  assert.equal(own.boardEligible,true);
+  assert.equal(own.externalFee,0n);
+});
+
+test("prelaunch capacity is informational, V2 mismatches never authorize a quote",async t=>{
+  const state=mockV2(t);
+  state.miningPool=zeroAddress;
+  const pre=await readLiveMpwListing(2089n);
+  assert.deepEqual([pre.slots,pre.availableSlots],[1,null]);
+  assert.equal(await readLiveRewards(),null);
+  state.miningPool=mining;
+  for(const [field,bad] of Object.entries({
+    boardRules:(_,address)=>address===dividends?zeroAddress:rules,ready:false,REGISTRY:fab,DIRECTORY_HASH:keccak256("0x"),
+  })){
+    const original=state[field];
+    state[field]=bad;
+    await assert.rejects(()=>readLiveFabricationQuote(draft,account),/Test1/);
+    await assert.rejects(readLiveRewards,/Test1/);
+    state[field]=original;
+  }
+  const original=state.mpwInfo;
+  for(const bad of [[landlord,3,1500,1250,true],[landlord,1,1500,1100,true],[account,1,1500,1250,true]]){
+    state.mpwInfo=(args,address)=>address===fab?bad:original(args,address);
+    assert.equal((await readLiveMpwListing(2089n)).availableSlots,null);
+    await assert.rejects(()=>readLiveFabricationQuote(draft,account),/configuration/);
+  }
+});
+
+test("board mining and SIL, OKB, BEM claims verify active ownership and exact netlist weight",async t=>{
+  const state=mockV2(t);
+  t.mock.method(client,"call",async()=>({data:toHex(99n,{size:32})}));
+  for(const kind of ["board","dividend","okb","bem"]){
+    const action={kind,id:2089n};
+    assert.equal((await readLiveRewardQuote(action,landlord)).amount,99n);
+    await assert.rejects(()=>readLiveRewardQuote(action,account),/active holder/);
+    const actual=state.genesisHashrate;
+    state.genesisHashrate=1500000n;
+    await assert.rejects(()=>readLiveRewardQuote(action,landlord),/weight/);
+    state.genesisHashrate=actual;
+  }
+});
+
+test("rent pagination requires an explicit zero-payout review with unchanged page and wallet",async t=>{
+  const state=mockV2(t);
+  let amount=0n;
+  t.mock.method(client,"call",async()=>({data:toHex(amount,{size:32})}));
+  const action={kind:"board",id:2089n};
+  const quote=()=>readLiveRewardQuote(action,landlord);
+  const wallet={...connection,account:landlord};
+  const submit=page=>sendLiveRewardClaim(action,wallet,()=>wallet,page);
+  state.rentPage=[16n,0n,16n];
+  assert.equal((await quote()).rentPage,undefined);
+  state.rentPage=[19n,0n,16n];
+  const {rentPage}=await quote();
+  assert.deepEqual(rentPage,{count:19n,cursor:0n,end:16n});
+  await assert.rejects(()=>submit(),/No reward/);
+  await assert.rejects(()=>submit(rentPage),/account or network changed/);
+  amount=1n;
+  await assert.rejects(()=>submit(rentPage),/new quote/);
+  amount=0n;
+  state.rentPage=[23n,16n,19n];
+  assert.equal((await quote()).rentPage.end,19n);
+  await assert.rejects(()=>submit(rentPage),/Rental page changed/);
+  state.rentPage=[23n,16n,24n];
+  await assert.rejects(quote,/Invalid rent range/);
 });
