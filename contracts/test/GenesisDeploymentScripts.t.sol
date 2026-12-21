@@ -68,27 +68,24 @@ contract GenesisDeploymentScriptsTest is Test {
 
         _setUint("GENESIS_TIMESTAMP", launch);
         bytes memory countCall = abi.encodeWithSignature("registeredCount()");
-        vm.mockCall(MAINNET_REGISTRY, countCall, abi.encode(uint256(999)));
         vm.expectRevert(GenesisEmissionVault.GenesisMilestoneNotMet.selector);
         activation.announce();
-        vm.mockCall(MAINNET_REGISTRY, countCall, abi.encode(uint256(1000)));
+        vm.mockCall(MAINNET_REGISTRY, countCall, abi.encode(uint256(1)));
         vm.expectRevert(ActivateGenesis.InvalidWiring.selector);
         activation.announce();
         _simulateReviewedBindings(deployed);
-        _installSnapshot(1000, genesis.boardRules());
-        vm.expectRevert(GenesisEmissionVault.GenesisNoticeNotMet.selector);
-        activation.run();
-        assertEq(activation.announce(), launch);
-        assertEq(genesis.genesisStartTime(), 0);
-        assertEq(genesis.GENESIS_NOTICE_PERIOD(), 48 hours);
-        vm.warp(vm.getBlockTimestamp() + 48 hours - 1);
-        vm.expectRevert(GenesisEmissionVault.GenesisNoticeNotMet.selector);
-        activation.run();
-        vm.warp(vm.getBlockTimestamp() + 1);
-        vm.mockCall(MAINNET_REGISTRY, countCall, abi.encode(uint256(999)));
+        vm.expectRevert(GenesisEmissionVault.InvalidLaunchRegistry.selector);
+        vm.prank(deployer);
+        genesis.setGenesisStartTime(launch);
+        _installSnapshot(1, genesis.boardRules());
+        vm.mockCall(MAINNET_REGISTRY, TCT1MotherboardRegistry.activeHolder.selector, abi.encode(address(0)));
         vm.expectRevert(GenesisEmissionVault.GenesisMilestoneNotMet.selector);
-        activation.run();
-        vm.mockCall(MAINNET_REGISTRY, countCall, abi.encode(uint256(1000)));
+        vm.prank(deployer);
+        genesis.setGenesisStartTime(launch);
+        vm.mockCall(MAINNET_REGISTRY, TCT1MotherboardRegistry.activeHolder.selector, abi.encode(otherSigner));
+        assertEq(genesis.announcedGenesisTime(), 0);
+        launch = vm.getBlockTimestamp() + 60;
+        _setUint("GENESIS_TIMESTAMP", launch);
         vm.mockCall(MAINNET_QUICKNET, abi.encodeWithSignature("arena()"), abi.encode(address(0)));
         vm.expectRevert(ActivateGenesis.InvalidWiring.selector);
         activation.run();
@@ -108,6 +105,38 @@ contract GenesisDeploymentScriptsTest is Test {
         vm.warp(launch);
         assertTrue(deployed.materials.isGenesisLive());
         assertEq(genesis.releasedEpochs(), 0);
+    }
+
+    function testVoluntaryAnnouncementCanBeReplacedButLockMustMatch() public {
+        vm.chainId(196);
+        _installMainnetRegistry();
+        DeployXLayer.Deployment memory d = _configureDeployment().run();
+        _simulateReviewedBindings(d);
+        vm.mockCall(MAINNET_REGISTRY, abi.encodeWithSignature("registeredCount()"), abi.encode(uint256(1)));
+        _installSnapshot(1, d.genesis.boardRules());
+        ActivateGenesis activation = new ActivateGenesis();
+        _setAddress("GENESIS_VAULT_ADDRESS", address(d.genesis));
+        uint256 launch = vm.getBlockTimestamp() + 120;
+        vm.expectRevert();
+        vm.prank(otherSigner);
+        d.genesis.announceGenesisStartTime(launch);
+        _setUint("GENESIS_TIMESTAMP", launch);
+        assertEq(activation.announce(), launch);
+        assertFalse(d.genesis.genesisLocked());
+        assertEq(d.genesis.genesisStartTime(), 0);
+        _setUint("GENESIS_TIMESTAMP", launch + 60);
+        vm.expectRevert(GenesisEmissionVault.GenesisNoticeNotMet.selector);
+        activation.run();
+        vm.expectRevert(GenesisEmissionVault.GenesisNoticeNotMet.selector);
+        vm.prank(deployer);
+        d.materials.setGenesisStartTime(launch + 60);
+        assertEq(activation.announce(), launch + 60);
+        assertEq(activation.run(), launch + 60);
+        assertTrue(d.genesis.genesisLocked());
+        assertFalse(d.genesis.isGenesisLive());
+        vm.expectRevert(GenesisEmissionVault.GenesisAlreadyLocked.selector);
+        vm.prank(deployer);
+        d.genesis.announceGenesisStartTime(launch + 120);
     }
 
     function _simulateReviewedBindings(DeployXLayer.Deployment memory d) private {
@@ -151,9 +180,6 @@ contract GenesisDeploymentScriptsTest is Test {
         activation.announce();
         _installSnapshot(1000, d.genesis.boardRules());
         vm.mockCall(MAINNET_REGISTRY, abi.encodeWithSignature("activeHolder(uint256)", 421), abi.encode(address(0)));
-        vm.expectRevert(GenesisEmissionVault.GenesisMilestoneNotMet.selector);
-        vm.prank(deployer);
-        d.genesis.announceGenesisStartTime(vm.getBlockTimestamp() + 3 days);
         vm.expectRevert(abi.encodeWithSelector(ActivateGenesis.StaleBoard.selector, 421));
         activation.announce();
         vm.mockCall(address(d.dividends), abi.encodeWithSignature("registry()"), abi.encode(otherSigner));
@@ -360,6 +386,8 @@ contract GenesisDeploymentScriptsTest is Test {
     }
 
     function _installMainnetAdapters() private {
+        // vm.setEnv persists after the testnet fixture within the same Foundry process.
+        _setAddress("BEM_ADDRESS", MAINNET_BEM);
         TapMul4x6Verifier mul = new TapMul4x6Verifier();
         TapAesSboxVerifier aes = new TapAesSboxVerifier();
         TrackParetoVerifier router = new TrackParetoVerifier(deployer);

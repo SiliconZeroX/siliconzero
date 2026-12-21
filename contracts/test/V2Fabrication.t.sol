@@ -217,7 +217,8 @@ contract V2FabricationTest is Test1V2Fixture {
         for (uint256 i = 1; i < fab.photoMaskCost(order.node); ++i) {
             materials.buy(2, type(uint256).max, false);
         }
-        uint256 id = fab.requestFabrication(order, type(uint256).max);
+        bytes32 lease = keccak256(abi.encode(COMMON, alice, uint16(1000), boards.registrationVersion(COMMON)));
+        uint256 id = fab.requestSpecPinned(order, 1, type(uint256).max, 1, fab.policy().version(), lease);
         vm.stopPrank();
         assertEq(before - bem.balanceOf(bob), fab.quoteExternalFee(4, true, true, true));
         vm.warp(vm.getBlockTimestamp() + 2 days - 1);
@@ -232,6 +233,63 @@ contract V2FabricationTest is Test1V2Fixture {
         assertEq(bem.balanceOf(bob), before);
         assertEq(materials.balanceOf(bob, 1), 12);
         assertEq(materials.balanceOf(bob, 2), 4);
+    }
+
+    function testPinnedRentalRequiresUnchangedLeaseAndRegistrationBeforePayment() public {
+        _enrollV2(COMMON, alice);
+        vm.prank(alice);
+        boards.setMpwConfig(COMMON, true, 1250);
+        LithoFabEngine.Fabrication memory order;
+        order.gates = 16;
+        order.mounted = true;
+        order.motherboard = COMMON;
+        uint64 policyVersion = fab.policy().version();
+        bytes32 lease = keccak256(abi.encode(COMMON, alice, uint16(1250), boards.registrationVersion(COMMON)));
+        uint256 fee = fab.quoteExternalFee(0, false, true, false);
+        vm.prank(bob);
+        materials.mintGenesisStarterPack{value: STARTER_OKB}(false);
+        uint256 beforeSil = sil.balanceOf(bob);
+        uint256 beforeNative = bob.balance;
+        uint256 beforeMasks = materials.balanceOf(bob, 2);
+        vm.startPrank(bob);
+        vm.expectRevert(LithoFabEngine.StaleQuote.selector);
+        fab.requestSpec{value: fee}(order, 1, 100 ether, 1, policyVersion);
+        vm.expectRevert(LithoFabEngine.StaleQuote.selector);
+        fab.requestSpecPinned{value: fee}(order, 1, 100 ether, 1, policyVersion, bytes32(0));
+        vm.stopPrank();
+
+        vm.prank(alice);
+        boards.setMpwConfig(COMMON, true, 1500);
+        vm.expectRevert(LithoFabEngine.StaleQuote.selector);
+        vm.prank(bob);
+        fab.requestSpecPinned{value: fee}(order, 1, 100 ether, 1, policyVersion, lease);
+        vm.startPrank(alice);
+        boards.unregister(COMMON);
+        boards.softStake(COMMON);
+        boards.setMpwConfig(COMMON, true, 1250);
+        vm.stopPrank();
+        vm.expectRevert(LithoFabEngine.StaleQuote.selector);
+        vm.prank(bob);
+        fab.requestSpecPinned{value: fee}(order, 1, 100 ether, 1, policyVersion, lease);
+        uint32 epoch = boards.registrationVersion(COMMON);
+        bytes32 wrongHolder = keccak256(abi.encode(COMMON, bob, uint16(1250), epoch));
+        vm.expectRevert(LithoFabEngine.StaleQuote.selector);
+        vm.prank(bob);
+        fab.requestSpecPinned{value: fee}(order, 1, 100 ether, 1, policyVersion, wrongHolder);
+        assertEq(fab.nextChipId(), 1);
+        assertEq(fab.usedSlots(COMMON), 0);
+        assertEq(fab.pendingRigCount(), 0);
+        assertEq(sil.balanceOf(bob), beforeSil);
+        assertEq(bob.balance, beforeNative);
+        assertEq(materials.balanceOf(bob, 2), beforeMasks);
+
+        lease = keccak256(abi.encode(COMMON, alice, uint16(1250), epoch));
+        vm.prank(bob);
+        uint256 id = fab.requestSpecPinned{value: fee}(order, 1, 100 ether, 1, policyVersion, lease);
+        assertEq(fab.getChip(id).rentBps, 1250);
+        assertEq(fab.getChip(id).landlord, alice);
+        assertEq(fab.getChip(id).motherboardVersion, epoch);
+        assertEq(fab.usedSlots(COMMON), 1);
     }
 
     function _expectSlotDenied(address account, uint256 board) private {

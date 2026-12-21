@@ -291,7 +291,13 @@ contract FixtureVerification is INetlistScore, IBemStaking, IEntropy, IParetoVer
             bool blackbox = order.node > fab.openRedlineNode();
             bool rented = order.mounted && boards.activeHolder(order.motherboard) != creator;
             uint256 fee = fab.quoteExternalFee(order.node, blackbox, rented, false);
-            id = fab.requestFabrication{value: fee}(order, 10_000 ether);
+            if (rented && address(fab.boardRules()) != address(0)) {
+                (address holder,,, uint16 rent,) = fab.mpwInfo(order.motherboard);
+                bytes32 lease = keccak256(abi.encode(order.motherboard, holder, rent, boards.registrationVersion(order.motherboard)));
+                id = fab.requestSpecPinned{value: fee}(order, 1, 10_000 ether, 1, fab.policy().version(), lease);
+            } else {
+                id = fab.requestFabrication{value: fee}(order, 10_000 ether);
+            }
             vm.stopPrank();
         }
 

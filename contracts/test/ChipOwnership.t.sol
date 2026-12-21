@@ -189,6 +189,66 @@ contract ChipOwnershipTest is Test1V2Fixture {
         assertEq(chips.manufacturerOf(id), alice);
     }
 
+    function testBackedDeliveryAcrossMidnightAndExactFreshnessWindow() public {
+        vm.warp(vm.getBlockTimestamp() / 1 days * 1 days + 1 days - 1);
+        bytes32 design = chips.design(3, 1, 1);
+        uint64 expiry = uint64(block.timestamp + 3 days);
+        vm.startPrank(bob);
+        vm.expectRevert(ChipExchange.InvalidTerms.selector);
+        market.placeOrderWithFloor(alice, design, 310 ether, expiry, 0);
+        uint256 order = market.placeOrderWithFloor(alice, design, 310 ether, expiry, 132 ether);
+        vm.stopPrank();
+        uint256 id = _chip(alice, 3, true, BOARD);
+        assertEq(market.firstEligibleId(order), id);
+        assertEq(market.minimumLockedSil(order), 132 ether);
+        uint64 issued = chips.issuedAt(id);
+        vm.warp(uint256(issued) + 2);
+        assertTrue(chips.deliveryReady(id));
+        vm.warp(uint256(issued) + 1 days - 1);
+        assertTrue(chips.deliveryReady(id));
+        vm.startPrank(alice);
+        chips.approve(address(market), id);
+        market.deliver(order, id);
+        vm.stopPrank();
+        assertEq(chips.ownerOf(id), bob);
+        assertEq(market.escrowed(), 0);
+        vm.prank(bob);
+        fab.meltForReforge(id);
+        assertEq(fab.reforgeCredit(bob), 132 ether);
+    }
+
+    function testBackingFloorRejectsEarlierProductionInSameBlockAndInsufficientLockedSil() public {
+        uint256 pendingId = _startJob(alice, 3, true, BOARD, true);
+        bytes32 design = chips.design(3, 1, 1);
+        uint64 expiry = uint64(block.timestamp + 4 days);
+        vm.startPrank(bob);
+        uint256 order = market.placeOrderWithFloor(alice, design, 310 ether, expiry, 132 ether);
+        uint256 high = market.placeOrderWithFloor(alice, design, 310 ether, expiry, 132 ether + 1);
+        vm.stopPrank();
+        assertEq(market.firstEligibleId(order), pendingId + 1);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
+        assertTrue(fab.resolveFabrication(pendingId));
+        vm.startPrank(alice);
+        chips.approve(address(market), pendingId);
+        vm.expectRevert(ChipExchange.WrongProduct.selector);
+        market.deliver(order, pendingId);
+        vm.stopPrank();
+        uint256 id = _chip(alice, 3, true, BOARD);
+        vm.startPrank(alice);
+        chips.approve(address(market), id);
+        vm.expectRevert(ChipExchange.WrongProduct.selector);
+        market.deliver(high, id);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
+        assertFalse(chips.deliveryReady(id));
+        vm.expectRevert(ChipExchange.WrongProduct.selector);
+        market.deliver(order, id);
+        assertEq(market.escrowed(), 620 ether);
+        market.declineOrder(order);
+        market.declineOrder(high);
+        vm.stopPrank();
+        assertEq(market.escrowed(), 0);
+    }
+
     function testAnnealingBlocksTransfersAndClaimRetiresToken() public {
         uint256 id = _chip(alice, 0, true, BOARD);
         vm.prank(alice);
